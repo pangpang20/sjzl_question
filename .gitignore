@@ -1,0 +1,38 @@
+# 依赖与构建产物
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+
+# 日志与临时文件
+*.log
+.tmp/
+*.tmp
+.tmp-*
+
+# 数据（敏感 / 大文件，不提交）
+data/raw/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.parquet
+
+# 密钥与本地配置（严禁提交）
+.env
+.env.*
+*.pem
+*.key
+!LICENSE
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
