@@ -418,6 +418,7 @@ def _version_newer(candidate: str, existing: str) -> bool:
     if not candidate:
         return False
     try:
-        return datetime.fromisoformat(candidate) > datetime.fromisoformat(existing)
+        # 带偏移与不带偏移的键版本必须归一到同一时区语义再比较，否则抛 TypeError
+        return _naive(datetime.fromisoformat(candidate)) > _naive(datetime.fromisoformat(existing))
     except ValueError:
         return candidate > existing
