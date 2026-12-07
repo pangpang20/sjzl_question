@@ -387,10 +387,12 @@ class IngestService:
             return None
         value = record.get(field_name)
         if isinstance(value, datetime):
-            return value
+            # 记录日期可能带偏移（normalize_date 支持 %z），在解析处即归一为 UTC naive，
+            # 否则后续与 since / 水位最大值和键版本比较会抛 TypeError
+            return _naive(value)
         if isinstance(value, str) and value:
             try:
-                return datetime.fromisoformat(value)
+                return _naive(datetime.fromisoformat(value))
             except ValueError:
                 return None
         return None
