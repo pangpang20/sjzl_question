@@ -21,6 +21,10 @@ HEADER = (
     "报关单号,境内收发货人代码,境内收发货人名称,商品编号,数量,成交总价,币制,申报日期,集装箱号,航次,行业代码\n"
 )
 
+#: 端到端键版本回归用例固定数据：同一自然键 CUSX0001 的较新合法行与较旧待重试行
+_NEWER_ROW = "CUSX0001,91310000MA1K35Q123,甲公司,8471300000,1,1.0,USD,2024-03-05,CSLU0000001,V.1,C39\n"
+_OLDER_FIXED_ROW = "CUSX0001,91440300MA5FT3XK2B,甲公司,8471300000,1,1.0,USD,2024-03-01,CSLU0000001,V.1,C39\n"
+
 
 def _service(tmp_path, **kwargs) -> IngestService:
     registry = MappingRegistry(str(CONFIG_DIR))
@@ -111,6 +115,48 @@ def test_retry_older_version_does_not_overwrite_newer_key(tmp_path):
     assert retried.records == []
     assert retried.skipped_stale_version_rows == 1
     assert service.state_store.state("customs_declaration")["keys"][key] == "2024-03-05T00:00:00"
+
+
+def test_retry_older_row_then_incremental_does_not_reimport_newer(tmp_path):
+    """端到端复现复审 Required：较新记录已导入后重试较旧失败行，后续增量不得重放较新记录。
+
+    复审实测路径：增量 accepted 较新版本 -> 重试较旧失败行 -> 再次增量
+    期望 accepted=0 / skipped_unchanged=1，且状态里的键版本保持较新值。
+    """
+
+    service = _service(tmp_path)
+    newer = service.run(
+        IngestRequest(
+            source_sys="customs_declaration", mode="incremental", content=HEADER + _NEWER_ROW
+        )
+    )
+    assert newer.accepted_rows == 1
+    key = "customs_declaration|CUSX0001"
+    assert service.state_store.state("customs_declaration")["keys"][key] == "2024-03-05T00:00:00"
+
+    # 同自然键、较旧日期（2024-03-01）的失败行，修正为合法值后按行重试
+    older = service.retry_lines(
+        IngestRequest(
+            source_sys="customs_declaration",
+            mode="incremental",
+            content=HEADER + _OLDER_FIXED_ROW,
+        ),
+        [2],
+    )
+    assert older.accepted_rows == 0
+    assert older.records == []
+    assert older.skipped_stale_version_rows == 1
+    assert service.state_store.state("customs_declaration")["keys"][key] == "2024-03-05T00:00:00"
+
+    # 再次增量导入较新记录：必须命中已知键版本被跳过，不得重复导入
+    again = service.run(
+        IngestRequest(
+            source_sys="customs_declaration", mode="incremental", content=HEADER + _NEWER_ROW
+        )
+    )
+    assert again.accepted_rows == 0
+    assert again.records == []
+    assert again.skipped_unchanged_rows == 1
 
 
 def test_within_run_key_versions_keep_newest(tmp_path):
