@@ -42,7 +42,7 @@ Optional：`IngestStateStore.flush` 时区比较 TypeError；`failed_line_nos` �
 - `platform/.../IngestJobServiceTest.java`
   - 新增 `fullySkippedIncrementalRunIsReportedSuccess`；
   - 新增 `retryThatMatchesNoRequestedLineIsFailed`；
-  - 保留 `zeroAcceptedZeroRejectedIsNotReportedSuccess`（无跳过计数时仍按 `PARTIAL` 暴露静默丢行）。
+  - 保留 `zeroAcceptedWithoutSkipEvidenceIsPartial`（无跳过计数时仍按 `PARTIAL` 暴露静默丢行，按 QA 建议改名澄清语义）。
 - `web/src/__tests__/api.spec.ts` 新增 `errors_truncated` 透传断言。
 
 ## 测试结果（实际执行）

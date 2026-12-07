@@ -233,7 +233,7 @@ class IngestJobServiceTest {
     }
 
     @Test
-    void zeroAcceptedZeroRejectedIsNotReportedSuccess() {
+    void zeroAcceptedWithoutSkipEvidenceIsPartial() {
         when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
                 "job_ref", "ingest-noop",
                 "total_rows", 1,
