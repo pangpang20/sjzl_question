@@ -16,13 +16,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..a_governance.classification import ClassificationAudit, Classifier
-from ..a_governance.masking import (
-    Desensitizer,
-    MaskingReport,
-    UnauthorizedFieldError,
-    build_plaintext_projection,
-)
+from ..a_governance.classification import LEVEL_ORDER, ClassificationAudit, Classifier
+from ..a_governance.masking import Desensitizer, MaskingReport
 from ..a_governance.quality import QualityChecker, QualityReport, QualityThresholds
 from ..a_ingest.ingestion import IngestRequest, IngestResult, IngestService
 from ..common.fields import CANONICAL_FIELDS
@@ -114,21 +109,27 @@ class StandardizeService:
         release_records: list[dict] = []
         applied_all: list[dict] = []
         forced = 0
+        plaintext_leaks: set[str] = set()
         for record in ingest.records:
             masked, applied = self.desensitizer.apply(record, decisions, source_sys=request.source_sys)
             applied_all.extend(item.as_dict() for item in applied)
             forced += sum(1 for item in applied if item.forced)
             release_records.append(masked)
-            # 明文通道自检：脱敏结果不得残留超等级明文字段（仅为防御性断言）
-            try:
-                build_plaintext_projection(
-                    {k: v for k, v in masked.items() if not k.startswith("_")},
-                    self.classifier,
-                    source_sys=request.source_sys,
-                    plaintext_max_level=self.plaintext_max_level,
-                )
-            except UnauthorizedFieldError as exc:  # pragma: no cover - 规则配错时的防御分支
-                warnings.append(f"明文通道自检告警: {exc}")
+            # 明文通道自检：只对「脱敏后仍要求 keep」的超等级字段告警。
+            # 正常 mask/hash/tokenize/drop 不告警，规则误配 keep 才告警，避免告警疲劳。
+            for item in applied:
+                if (
+                    LEVEL_ORDER[item.level] > LEVEL_ORDER[self.plaintext_max_level]
+                    and item.requested_action == "keep"
+                ):
+                    plaintext_leaks.add(
+                        f"{item.field}({item.level})"
+                    )
+        if plaintext_leaks:
+            warnings.append(
+                f"明文通道自检告警: 字段超出明文通道许可等级 {self.plaintext_max_level} 却要求 keep"
+                f"（已强制脱敏）: {', '.join(sorted(plaintext_leaks))}"
+            )
 
         if not enable_mask:
             release_records = []

@@ -199,7 +199,13 @@ public class IngestJobService {
         job.setRejectedRows(number(result.get("rejected_rows")));
         job.setBlocked(Boolean.TRUE.equals(result.get("blocked")));
         job.setBlockReason(str(result.get("block_reason"), null));
-        job.setErrorsJson(writeJson(result.get("errors") == null ? List.of() : result.get("errors")));
+        List<Map<String, Object>> safeErrors = sanitizeErrors(result.get("errors"));
+        job.setErrorsJson(writeJson(safeErrors));
+        List<Integer> failedLineNos = lineNos(result.get("failed_line_nos"));
+        if (failedLineNos.isEmpty()) {
+            failedLineNos = lineNosFromErrors(safeErrors);
+        }
+        job.setFailedLineNosJson(writeJson(failedLineNos));
         job.setSourceRef(sourceRef);
         job.setStatus(resolveStatus(job, result));
         job.setCreatedAt(LocalDateTime.now());
@@ -248,6 +254,12 @@ public class IngestJobService {
         if (rejected > 0) {
             return "PARTIAL";
         }
+        int accepted = job.getAcceptedRows() == null ? 0 : job.getAcceptedRows();
+        int total = job.getTotalRows() == null ? 0 : job.getTotalRows();
+        if (accepted == 0 && total > 0) {
+            // 既无成功也无失败（例如增量重试被水位静默跳过）不得误报成功
+            return "PARTIAL";
+        }
         return "SUCCEEDED";
     }
 
@@ -267,14 +279,91 @@ public class IngestJobService {
     }
 
     private List<Integer> failedLineNumbers(IngestJob job) {
+        List<Integer> stored = lineNosFromJson(job.getFailedLineNosJson());
+        if (!stored.isEmpty()) {
+            return stored;
+        }
+        return lineNosFromErrors(readErrors(job.getErrorsJson()));
+    }
+
+    private static List<Integer> lineNosFromErrors(List<Map<String, Object>> errors) {
         List<Integer> lineNos = new ArrayList<>();
-        for (Map<String, Object> error : readErrors(job.getErrorsJson())) {
+        for (Map<String, Object> error : errors) {
             Object lineNo = error.get("line_no");
             if (lineNo instanceof Number number) {
                 lineNos.add(number.intValue());
             }
         }
         return lineNos;
+    }
+
+    private static List<Integer> lineNos(Object value) {
+        List<Integer> lineNos = new ArrayList<>();
+        if (value instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Number number) {
+                    lineNos.add(number.intValue());
+                }
+            }
+        }
+        return lineNos;
+    }
+
+    private List<Integer> lineNosFromJson(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<Integer>>() {
+            });
+        } catch (JsonProcessingException exception) {
+            log.warn("失败行号解析失败，按空处理", exception);
+            return List.of();
+        }
+    }
+
+    /**
+     * 落库前按白名单重建错误清单：只保留定位信息（行号/字段/错误码/摘要），
+     * 丢弃任何可能夹带业务明文的自由文本，形成平台库的第二道隐私防线。
+     */
+    private static List<Map<String, Object>> sanitizeErrors(Object value) {
+        List<Map<String, Object>> safe = new ArrayList<>();
+        if (!(value instanceof List<?> list)) {
+            return safe;
+        }
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> rawRow)) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            copyAllowed(row, rawRow, "source_sys");
+            copyAllowed(row, rawRow, "row_no");
+            copyAllowed(row, rawRow, "line_no");
+            copyAllowed(row, rawRow, "raw_digest");
+            if (rawRow.get("errors") instanceof List<?> rawErrors) {
+                List<Map<String, Object>> safeErrors = new ArrayList<>();
+                for (Object rawError : rawErrors) {
+                    if (!(rawError instanceof Map<?, ?> detail)) {
+                        continue;
+                    }
+                    Map<String, Object> safeDetail = new LinkedHashMap<>();
+                    copyAllowed(safeDetail, detail, "code");
+                    copyAllowed(safeDetail, detail, "field");
+                    copyAllowed(safeDetail, detail, "source_field");
+                    safeErrors.add(safeDetail);
+                }
+                row.put("errors", safeErrors);
+            }
+            safe.add(row);
+        }
+        return safe;
+    }
+
+    private static void copyAllowed(Map<String, Object> target, Map<?, ?> source, String key) {
+        Object value = source.get(key);
+        if (value != null) {
+            target.put(key, value);
+        }
     }
 
     private IngestJobView view(IngestJob job) {

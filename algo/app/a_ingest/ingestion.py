@@ -97,6 +97,7 @@ class IngestResult:
             "skipped_not_retried_rows": self.skipped_not_retried_rows,
             "error_total": self.error_total,
             "errors_truncated": self.errors_truncated,
+            "failed_line_nos": [row.line_no for row in self.rejected],
             "errors": self.errors,
             "unmapped_columns": self.unmapped_columns,
             "watermark_out": self.watermark_out.isoformat() if self.watermark_out else None,
@@ -129,7 +130,10 @@ class IngestStateStore:
     def flush(self, source_sys: str, *, watermark: datetime | None, keys: dict[str, str]) -> None:
         entry = self._data.setdefault(source_sys, {"watermark": None, "keys": {}})
         if watermark is not None:
-            entry["watermark"] = watermark.isoformat()
+            # 水位只进不退：重试较旧的失败行不得把增量断点回拨，否则后续增量会重放区间数据
+            current = self.watermark(source_sys)
+            if current is None or watermark > current:
+                entry["watermark"] = watermark.isoformat()
         entry["keys"].update(keys)
         if self.path:
             with open(self.path, "w", encoding="utf-8") as handle:
@@ -228,7 +232,13 @@ class IngestService:
 
             # 增量过滤与水印比较
             watermark_value = self._watermark_value(record, config)
-            if request.mode == INCREMENTAL and since is not None and watermark_value is not None:
+            # 失败行重试以物理行定位为目标：绕过增量水位过滤，避免修复行被静默跳过
+            if (
+                only_line_nos is None
+                and request.mode == INCREMENTAL
+                and since is not None
+                and watermark_value is not None
+            ):
                 if watermark_value < since:
                     result.skipped_before_watermark_rows += 1
                     continue
@@ -349,11 +359,11 @@ class IngestService:
             if problem == "REQUIRED_MISSING":
                 errors.append(FieldError(problem, f"必需字段 {name} 为空", field=name))
             elif problem == "PATTERN_MISMATCH":
-                errors.append(FieldError(problem, f"字段 {name} 格式非法: {value}", field=name))
+                errors.append(FieldError(problem, f"字段 {name} 格式非法", field=name))
             elif problem == "TOO_LONG":
                 errors.append(FieldError(problem, f"字段 {name} 超过 {spec.max_length} 字符", field=name))
             elif problem in ("NOT_DECIMAL", "NEGATIVE_VALUE"):
-                errors.append(FieldError(problem, f"字段 {name} 数值非法: {value}", field=name))
+                errors.append(FieldError(problem, f"字段 {name} 数值非法", field=name))
         return errors
 
     @staticmethod

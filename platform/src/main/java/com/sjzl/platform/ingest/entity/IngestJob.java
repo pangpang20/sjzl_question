@@ -48,6 +48,9 @@ public class IngestJob {
     /** 错误定位清单 JSON（行号/字段/错误码/摘要，不含字段值）。 */
     private String errorsJson;
 
+    /** 全量失败物理行号 JSON（不受 errors_json 截断影响，供失败行重试完整覆盖）。 */
+    private String failedLineNosJson;
+
     /** 源引用：文件路径或 &lt;inline&gt;（不保存内联内容，避免明文落库）。 */
     private String sourceRef;
 
