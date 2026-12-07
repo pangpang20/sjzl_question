@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -265,3 +267,70 @@ def test_failed_line_nos_lists_all_rejected_rows_beyond_sample_limit():
     assert result.errors_truncated is True
     payload = result.as_dict(include_records=False)
     assert payload["failed_line_nos"] == [2, 3, 4, 5, 6]
+
+
+def test_state_store_keeps_newer_key_version_with_mixed_timezone_versions(tmp_path):
+    """带偏移与不带偏移的键版本混用比较不得抛 TypeError，且归一后仍只进不退。"""
+
+    state_path = str(tmp_path / 'state.json')
+    store = IngestStateStore(state_path)
+    store.flush(
+        'customs_declaration',
+        watermark=datetime(2024, 3, 3),
+        keys={'CUS2024003': '2024-03-03T00:00:00'},
+    )
+    # 归一为 UTC naive = 2024-03-02T08:00:00，早于已存版本 2024-03-03T00:00:00，不得覆盖
+    store.flush(
+        'customs_declaration',
+        watermark=datetime(2024, 3, 1),
+        keys={'CUS2024003': '2024-03-02T16:00:00+08:00'},
+    )
+
+    reopened = IngestStateStore(state_path)
+    assert reopened.state('customs_declaration')['keys']['CUS2024003'] == '2024-03-03T00:00:00'
+
+    # 归一为 UTC naive = 2024-03-04T00:00:00，晚于已存版本，应覆盖为带偏移原文
+    reopened.flush(
+        'customs_declaration',
+        watermark=None,
+        keys={'CUS2024003': '2024-03-04T08:00:00+08:00'},
+    )
+    assert (
+        reopened.state('customs_declaration')['keys']['CUS2024003'] == '2024-03-04T08:00:00+08:00'
+    )
+
+
+def test_row_error_dict_omits_raw_digest_from_response_payload(service):
+    """算法层错误响应不得外泄 raw_digest（无盐行哈希可跨任务关联、离线猜低熵行值）。"""
+
+    result = service.run(IngestRequest(source_sys='customs_declaration', content=CUSTOMS_CSV))
+
+    assert result.rejected_rows == 1
+    payload = result.as_dict(include_records=False)
+    assert all('raw_digest' not in item for item in payload['errors'])
+
+
+def test_state_store_concurrent_flushes_keep_max_watermark(tmp_path):
+    """并发 flush 的读改写必须串行化：水位取最大值且不回退、键合并不丢。"""
+
+    store = IngestStateStore(str(tmp_path / 'state.json'))
+    count = 8
+    barrier = threading.Barrier(count)
+
+    def flush(i):
+        barrier.wait()
+        store.flush(
+            'customs_declaration',
+            watermark=datetime(2024, 3, i + 1),
+            keys={f'K{i}': f'2024-03-{i + 1:02d}T00:00:00'},
+        )
+
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        for i in range(count):
+            pool.submit(flush, i)
+
+    assert store.watermark('customs_declaration') == datetime(2024, 3, count)
+    assert len(store.state('customs_declaration')['keys']) == count
+    reopened = IngestStateStore(str(tmp_path / 'state.json'))
+    assert reopened.watermark('customs_declaration') == datetime(2024, 3, count)
