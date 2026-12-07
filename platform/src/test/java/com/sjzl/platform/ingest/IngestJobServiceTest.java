@@ -146,6 +146,28 @@ class IngestJobServiceTest {
     }
 
     @Test
+    void retryRecordsFailedJobAndAuditWhenAlgoUnavailable() {
+        IngestJob previous = new IngestJob();
+        previous.setId(11L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("full");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setMappingVersion("1");
+        previous.setErrorsJson("[{\"row_no\":2,\"line_no\":3},{\"row_no\":5,\"line_no\":6}]");
+        when(jobMapper.selectById(11L)).thenReturn(previous);
+        when(algoClient.retry(any())).thenThrow(new AlgoUnavailableException("retry", "connection reset"));
+
+        assertThatThrownBy(() -> service.retry(11L, null, "alice"))
+                .isInstanceOf(AlgoUnavailableException.class);
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(jobMapper).insert(captor.capture());
+        assertThat(captor.getValue().getStatus()).isEqualTo("FAILED");
+        assertThat(captor.getValue().getBlockReason()).contains("connection reset");
+        verify(auditService).record(eq("INGEST_RETRY_FAILED"), eq("alice"), anyString(), any(), any());
+    }
+
+    @Test
     void retryWithoutFailedRowsIsRejected() {
         IngestJob previous = new IngestJob();
         previous.setId(8L);
