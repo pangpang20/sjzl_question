@@ -72,6 +72,8 @@ class RetryRequest(IngestRunRequest):
     """失败行重试：复用原导入请求（同一源文件），只重跑指定物理行。"""
 
     line_nos: list[int]
+    #: 原始失败行指纹（``line_no -> raw_digest``）：源行已被改写时拒绝导入，避免导入无关数据
+    expected_digests: dict[int, str] | None = None
 
     @field_validator("line_nos")
     @classmethod

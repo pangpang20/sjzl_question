@@ -9,6 +9,18 @@ import hashlib
 from dataclasses import dataclass, field
 
 
+def raw_digest(raw_row: dict) -> str:
+    """源行内容指纹（不含明文字段值的可对外摘要，用于重试时校验源行未变更）。
+
+    算法层与平台层共用同一口径：``RowError`` 落库的 ``raw_digest`` 与重试校验
+    时重算的摘要必须一致。
+    """
+
+    if not raw_row:
+        return hashlib.sha256(b"").hexdigest()[:16]
+    return hashlib.sha256(repr(sorted(raw_row.items())).encode("utf-8")).hexdigest()[:16]
+
+
 @dataclass
 class FieldError(Exception):
     """单个字段的标准化/映射错误（可抛可收集，便于两级使用）。"""
@@ -50,14 +62,11 @@ class RowError:
         raw_row: dict,
         errors: list[FieldError],
     ) -> "RowError":
-        digest = hashlib.sha256(
-            repr(sorted(raw_row.items())).encode("utf-8") if raw_row else b""
-        ).hexdigest()[:16]
         return cls(
             source_sys=source_sys,
             row_no=row_no,
             line_no=line_no,
-            raw_digest=digest,
+            raw_digest=raw_digest(raw_row),
             errors=list(errors),
             raw_row=dict(raw_row),
         )
