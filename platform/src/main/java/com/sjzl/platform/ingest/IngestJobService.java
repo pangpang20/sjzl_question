@@ -81,7 +81,7 @@ public class IngestJobService {
 
         IngestRunRequest effective = request;
         return transactionOperations.execute(status -> {
-            IngestJob job = persist(effective, result, sourceRefOf(effective));
+            IngestJob job = persist(effective, result, sourceRefOf(effective), null);
             auditService.record("INGEST_RUN", operator, "source_sys=" + effective.sourceSys(), null, auditDetail(job));
             return view(job);
         });
@@ -126,7 +126,8 @@ public class IngestJobService {
         }
 
         return transactionOperations.execute(status -> {
-            IngestJob job = persist(source, result, source.path() != null ? source.path() : INLINE_SOURCE);
+            IngestJob job = persist(source, result, source.path() != null ? source.path() : INLINE_SOURCE,
+                    lineNos.size());
             Map<String, Object> detail = auditDetail(job);
             detail.put("retry_of_job_id", jobId);
             detail.put("retried_line_nos", lineNos);
@@ -187,7 +188,8 @@ public class IngestJobService {
         return response == null ? Map.of() : response;
     }
 
-    private IngestJob persist(IngestRunRequest request, Map<String, Object> result, String sourceRef) {
+    private IngestJob persist(IngestRunRequest request, Map<String, Object> result, String sourceRef,
+                              Integer requestedRetryLines) {
         IngestJob job = new IngestJob();
         job.setJobRef(str(result.get("job_ref"), "algo-unknown"));
         job.setSourceSys(request.sourceSys());
@@ -207,7 +209,7 @@ public class IngestJobService {
         }
         job.setFailedLineNosJson(writeJson(failedLineNos));
         job.setSourceRef(sourceRef);
-        job.setStatus(resolveStatus(job, result));
+        job.setStatus(resolveStatus(job, result, requestedRetryLines));
         job.setCreatedAt(LocalDateTime.now());
         job.setFinishedAt(LocalDateTime.now());
         jobMapper.insert(job);
@@ -242,7 +244,7 @@ public class IngestJobService {
         return request.path() != null ? request.path() : INLINE_SOURCE;
     }
 
-    private static String resolveStatus(IngestJob job, Map<String, Object> result) {
+    private static String resolveStatus(IngestJob job, Map<String, Object> result, Integer requestedRetryLines) {
         Object status = result.get("status");
         if (status instanceof String text && !text.isBlank()) {
             return text;
@@ -251,14 +253,30 @@ public class IngestJobService {
             return "BLOCKED";
         }
         int rejected = job.getRejectedRows() == null ? 0 : job.getRejectedRows();
+        int accepted = job.getAcceptedRows() == null ? 0 : job.getAcceptedRows();
+        int total = job.getTotalRows() == null ? 0 : job.getTotalRows();
+        int skippedUnchanged = number(result.get("skipped_unchanged_rows"));
+        int skippedBeforeWatermark = number(result.get("skipped_before_watermark_rows"));
+        int skippedNotRetried = number(result.get("skipped_not_retried_rows"));
         if (rejected > 0) {
             return "PARTIAL";
         }
-        int accepted = job.getAcceptedRows() == null ? 0 : job.getAcceptedRows();
-        int total = job.getTotalRows() == null ? 0 : job.getTotalRows();
-        if (accepted == 0 && total > 0) {
-            // 既无成功也无失败（例如增量重试被水位静默跳过）不得误报成功
-            return "PARTIAL";
+        if (requestedRetryLines != null) {
+            // 重试必须覆盖全部请求行：算法层跳过了未命中行，或整体覆盖数不足，均属未完成
+            if (skippedNotRetried > 0 || accepted + rejected < requestedRetryLines) {
+                return "PARTIAL";
+            }
+            return "SUCCEEDED";
+        }
+        if (accepted == 0) {
+            // 正常的增量空跑（不被水位/已存键过滤掉）是成功，不能误报 PARTIAL
+            if (skippedUnchanged + skippedBeforeWatermark > 0) {
+                return "SUCCEEDED";
+            }
+            if (total > 0) {
+                // 有行却既未接收也未跳过：无法用跳过计数解释，保守判 PARTIAL
+                return "PARTIAL";
+            }
         }
         return "SUCCEEDED";
     }
@@ -283,7 +301,16 @@ public class IngestJobService {
         if (!stored.isEmpty()) {
             return stored;
         }
-        return lineNosFromErrors(readErrors(job.getErrorsJson()));
+        List<Integer> sampled = lineNosFromErrors(readErrors(job.getErrorsJson()));
+        int rejected = job.getRejectedRows() == null ? 0 : job.getRejectedRows();
+        if (rejected > sampled.size()) {
+            // 历史任务只有被 max_error_samples 截断的样本：静默按样本重试会漏掉失败行，
+            // 信息已丢失无法回填，只能拒绝并提示重新导入
+            throw new IllegalArgumentException("导入任务 " + job.getId()
+                    + " 的失败行清单在历史版本中被截断（可定位 " + sampled.size()
+                    + " 行 / 实际失败 " + rejected + " 行），无法安全重试全部失败行，请对该源重新执行导入");
+        }
+        return sampled;
     }
 
     private static List<Integer> lineNosFromErrors(List<Map<String, Object>> errors) {
@@ -339,7 +366,7 @@ public class IngestJobService {
             copyAllowed(row, rawRow, "source_sys");
             copyAllowed(row, rawRow, "row_no");
             copyAllowed(row, rawRow, "line_no");
-            copyAllowed(row, rawRow, "raw_digest");
+            // raw_digest 是无盐确定性哈希：可跨任务关联同一行、可离线猜低熵行值，不随错误落库
             if (rawRow.get("errors") instanceof List<?> rawErrors) {
                 List<Map<String, Object>> safeErrors = new ArrayList<>();
                 for (Object rawError : rawErrors) {
