@@ -75,7 +75,7 @@ public class IngestJobService {
             result = unwrap(algoClient.ingest(body));
         } catch (AlgoUnavailableException exception) {
             // 失败留痕必须在独立的提交路径上，否则随业务事务一起回滚，审计就丢了
-            transactionOperations.executeWithoutResult(status -> persistFailure(request, exception.getMessage()));
+            transactionOperations.executeWithoutResult(status -> persistFailure(request, "INGEST_RUN_FAILED", exception.getMessage()));
             throw exception;
         }
 
@@ -122,6 +122,8 @@ public class IngestJobService {
         try {
             result = unwrap(algoClient.retry(body));
         } catch (AlgoUnavailableException exception) {
+            // 重试失败同样必须在独立事务留痕，与 run 路径保持一致
+            transactionOperations.executeWithoutResult(status -> persistFailure(source, "INGEST_RETRY_FAILED", exception.getMessage()));
             throw exception;
         }
 
@@ -199,7 +201,9 @@ public class IngestJobService {
         job.setRejectedRows(number(result.get("rejected_rows")));
         job.setBlocked(Boolean.TRUE.equals(result.get("blocked")));
         job.setBlockReason(str(result.get("block_reason"), null));
-        job.setErrorsJson(writeJson(result.get("errors") == null ? List.of() : result.get("errors")));
+        job.setErrorsJson(sanitizeErrorsJson(result.get("errors")));
+        job.setErrorsTruncated(Boolean.TRUE.equals(result.get("errors_truncated")));
+        job.setFailedLineNosJson(writeFailedLineNos(result.get("failed_line_nos"), result.get("errors")));
         job.setSourceRef(sourceRef);
         job.setStatus(resolveStatus(job, result));
         job.setCreatedAt(LocalDateTime.now());
@@ -211,7 +215,7 @@ public class IngestJobService {
         return job;
     }
 
-    private void persistFailure(IngestRunRequest request, String message) {
+    private void persistFailure(IngestRunRequest request, String auditOp, String message) {
         IngestJob job = new IngestJob();
         job.setJobRef("failed-" + request.sourceSys() + "-" + System.currentTimeMillis());
         job.setSourceSys(request.sourceSys());
@@ -223,13 +227,15 @@ public class IngestJobService {
         job.setBlocked(true);
         job.setBlockReason(message);
         job.setErrorsJson("[]");
+        job.setErrorsTruncated(Boolean.FALSE);
+        job.setFailedLineNosJson("[]");
         job.setSourceRef(sourceRefOf(request));
         job.setCreatedAt(LocalDateTime.now());
         job.setFinishedAt(LocalDateTime.now());
         jobMapper.insert(job);
         Map<String, Object> detail = auditDetail(job);
         detail.put("error", message);
-        auditService.record("INGEST_RUN_FAILED", "system", "source_sys=" + request.sourceSys(), null, detail);
+        auditService.record(auditOp, "system", "source_sys=" + request.sourceSys(), null, detail);
     }
 
     private static String sourceRefOf(IngestRunRequest request) {
@@ -245,7 +251,13 @@ public class IngestJobService {
             return "BLOCKED";
         }
         int rejected = job.getRejectedRows() == null ? 0 : job.getRejectedRows();
+        int accepted = job.getAcceptedRows() == null ? 0 : job.getAcceptedRows();
+        int total = job.getTotalRows() == null ? 0 : job.getTotalRows();
         if (rejected > 0) {
+            return "PARTIAL";
+        }
+        // 无 accepted 且无 rejected 却处理了行，不能报 SUCCEEDED（如重试被水印跳过）
+        if (total > 0 && accepted == 0) {
             return "PARTIAL";
         }
         return "SUCCEEDED";
@@ -267,6 +279,11 @@ public class IngestJobService {
     }
 
     private List<Integer> failedLineNumbers(IngestJob job) {
+        List<Integer> full = parseIntList(job.getFailedLineNosJson());
+        if (!full.isEmpty()) {
+            return full;
+        }
+        // 兼容历史任务：仅有采样错误清单，仍按行重试采样行
         List<Integer> lineNos = new ArrayList<>();
         for (Map<String, Object> error : readErrors(job.getErrorsJson())) {
             Object lineNo = error.get("line_no");
@@ -292,6 +309,7 @@ public class IngestJobService {
                 job.getBlocked(),
                 job.getBlockReason(),
                 readErrors(job.getErrorsJson()),
+                job.getErrorsTruncated(),
                 job.getCreatedAt(),
                 job.getFinishedAt());
     }
@@ -306,6 +324,86 @@ public class IngestJobService {
         } catch (JsonProcessingException exception) {
             log.warn("错误清单解析失败，按空处理", exception);
             return List.of();
+        }
+    }
+
+    private List<Integer> parseIntList(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<Integer>>() {
+            });
+        } catch (JsonProcessingException exception) {
+            log.warn("失败行号清单解析失败，按空处理", exception);
+            return List.of();
+        }
+    }
+
+    /**
+     * 全量失败行号：优先取算法层 ``failed_line_nos``；缺失时从采样错误清单回退。
+     * 保证超过采样上限的失败行仍可被按行重试覆盖。
+     */
+    private String writeFailedLineNos(Object full, Object samples) {
+        List<Integer> lineNos = new ArrayList<>();
+        if (full instanceof List<?> list) {
+            for (Object value : list) {
+                if (value instanceof Number number) {
+                    lineNos.add(number.intValue());
+                }
+            }
+        }
+        if (lineNos.isEmpty() && samples instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> row && row.get("line_no") instanceof Number number) {
+                    lineNos.add(number.intValue());
+                }
+            }
+        }
+        return writeJson(lineNos);
+    }
+
+    /**
+     * 清除错误清单中的业务明文字段值：仅保留行号、字段名、错误码与摘要指纹。
+     * 平台层落库前再做一次脱敏（belt-and-suspenders），即使算法层遗漏也不落明文。
+     */
+    private String sanitizeErrorsJson(Object rawErrors) {
+        if (!(rawErrors instanceof List<?> list)) {
+            return "[]";
+        }
+        List<Map<String, Object>> sanitized = new ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> row)) {
+                continue;
+            }
+            Map<String, Object> clean = new LinkedHashMap<>();
+            copyIfPresent(row, clean, "source_sys");
+            copyIfPresent(row, clean, "row_no");
+            copyIfPresent(row, clean, "line_no");
+            copyIfPresent(row, clean, "raw_digest");
+            if (row.get("errors") instanceof List<?> fieldErrors) {
+                List<Map<String, Object>> cleanFields = new ArrayList<>();
+                for (Object field : fieldErrors) {
+                    if (!(field instanceof Map<?, ?> fieldMap)) {
+                        continue;
+                    }
+                    Map<String, Object> cleanField = new LinkedHashMap<>();
+                    copyIfPresent(fieldMap, cleanField, "code");
+                    copyIfPresent(fieldMap, cleanField, "field");
+                    copyIfPresent(fieldMap, cleanField, "source_field");
+                    cleanFields.add(cleanField);
+                }
+                clean.put("errors", cleanFields);
+            }
+            sanitized.add(clean);
+        }
+        return writeJson(sanitized);
+    }
+
+    private static void copyIfPresent(Map<?, ?> source, Map<String, Object> target, String key) {
+        Object value = source.get(key);
+        if (value != null) {
+            target.put(key, value);
         }
     }
 
