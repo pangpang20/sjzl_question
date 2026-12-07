@@ -134,7 +134,7 @@ class IngestStateStore:
         if watermark is not None:
             # 水印只进不退：重试较旧的失败行不得让增量断点回退，避免后续增量重放区间数据
             current = self.watermark(source_sys)
-            if current is None or watermark > current:
+            if current is None or self._comparable(watermark) > self._comparable(current):
                 entry["watermark"] = watermark.isoformat()
         entry["keys"].update(keys)
         if self.path:
@@ -149,6 +149,11 @@ class IngestStateStore:
             return datetime.fromisoformat(raw)
         except ValueError:
             return None
+
+    @staticmethod
+    def _comparable(value: datetime) -> datetime:
+        """把水印归一化到可比较的形式：带 tz 与不带 tz 的 datetime 不能直接比较（TypeError）。"""
+        return value.replace(tzinfo=None) if value.tzinfo is not None else value
 
 
 class IngestService:

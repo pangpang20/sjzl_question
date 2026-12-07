@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -95,10 +95,8 @@ def test_failed_line_nos_cover_all_rows_beyond_sample_limit(tmp_path):
     assert result.rejected_rows == 250
     assert result.errors_truncated is True
     assert len(result.errors) == 200
-    # 采样被截断，但全量失败行号仍完整保留，平台重试可覆盖 250 行
-    assert len(result.failed_line_nos) == 250
-    assert result.failed_line_nos[0] == 2  # 表头占第 1 行
-    assert result.failed_line_nos[-1] == 251
+    # 采样被截断，但全量失败行号仍完整保留：逐行核对每个物理行恰好出现一次（表头占第 1 行）
+    assert result.failed_line_nos == list(range(2, 252))
 
 
 def test_pipeline_does_not_warn_plaintext_on_normal_masking(container):
@@ -117,3 +115,34 @@ def test_plaintext_rule_leak_detected_only_for_keep_above_level():
     ]
 
     assert find_plaintext_rule_leaks(applied, "L2") == ["ent_name"]
+
+
+def test_flush_compares_aware_and_naive_watermarks(tmp_path):
+    """存储的水印可能不带时区、新水印带时区；直接比较会 TypeError，导入在保存状态时崩溃。"""
+
+    path = tmp_path / "state.json"
+    path.write_text(
+        json.dumps({"customs_declaration": {"watermark": "2024-03-01T00:00:00", "keys": {}}}),
+        encoding="utf-8",
+    )
+    store = IngestStateStore(str(path))
+
+    store.flush(
+        "customs_declaration",
+        watermark=datetime(2024, 3, 2, 8, 0, tzinfo=timezone(timedelta(hours=8))),
+        keys={"k": "v"},
+    )
+    stored = store.watermark("customs_declaration")
+    assert stored is not None
+    assert stored.replace(tzinfo=None) == datetime(2024, 3, 2, 8, 0)
+
+    # 方向相反：已存水印带时区、本次不带时区且更旧，同样不得回退
+    store.flush(
+        "customs_declaration",
+        watermark=datetime(2024, 2, 1, 0, 0),
+        keys={},
+    )
+    retained = store.watermark("customs_declaration")
+    assert retained is not None
+    assert retained.replace(tzinfo=None) == datetime(2024, 3, 2, 8, 0)
+    assert store.state("customs_declaration")["keys"] == {"k": "v"}
