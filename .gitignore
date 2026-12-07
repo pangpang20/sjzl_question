@@ -22,6 +22,11 @@ npm-debug.log*
 # 本地工具链（JDK / Maven / npm 缓存，体积大且与项目无关）
 .toolchain/
 
+# 任务运行残留（会话凭据脚本、平台元数据、技能物化目录，严禁提交）
+.git-askpass.sh
+.project-info/
+.skills/
+
 # 数据（敏感 / 大文件，不提交）
 data/raw/
 *.db
