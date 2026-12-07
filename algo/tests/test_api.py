@@ -51,6 +51,27 @@ def test_ingest_retry_accepts_physical_line_numbers(client):
     assert result["rejected_rows"] == 1
 
 
+def test_ingest_run_response_keeps_full_failed_line_list(client):
+    """响应序列化不得截断全量失败行号（重试依赖它越过 errors 样本上限）。"""
+
+    header = CUSTOMS_CSV.splitlines()[0]
+    rows = [
+        f"CUSX{i},12345,甲公司,8471300000,10,100,USD,2024-03-0{i},CSLU123456{i},V.1,C39"
+        for i in range(1, 4)
+    ]
+    content = header + "\n" + "\n".join(rows) + "\n"
+
+    response = client.post(
+        "/api/v1/ingest/run",
+        json={"source_sys": "customs_declaration", "content": content, "max_error_samples": 1},
+    )
+
+    result = response.json()["result"]
+    assert result["rejected_rows"] == 3
+    assert len(result["errors"]) == 1
+    assert result["failed_line_nos"] == [2, 3, 4]
+
+
 def test_ingest_retry_requires_line_numbers(client):
     response = client.post(
         "/api/v1/ingest/retry",

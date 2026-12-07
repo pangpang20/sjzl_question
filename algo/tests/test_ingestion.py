@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -189,6 +189,61 @@ def test_retry_does_not_regress_stored_watermark(tmp_path):
     service.retry_lines(IngestRequest(source_sys="customs_declaration", path=str(path)), [failed_line])
 
     assert IngestStateStore(state_path).watermark("customs_declaration") == datetime(2024, 3, 3)
+
+
+def test_retry_lines_reprocesses_explicit_rows_even_if_key_unchanged(tmp_path):
+    """显式选中的重试行必须被处理：即使自然键+版本已存，也不得按未变更静默跳过。"""
+
+    registry = MappingRegistry(str(CONFIG_DIR))
+    service = IngestService(registry, state_store=IngestStateStore(str(tmp_path / "state.json")))
+    path = tmp_path / "customs.csv"
+    path.write_text(CUSTOMS_CSV, encoding="utf-8")
+
+    service.run(IngestRequest(source_sys="customs_declaration", path=str(path)))
+
+    retried = service.retry_lines(
+        IngestRequest(source_sys="customs_declaration", path=str(path), mode="incremental"), [2]
+    )
+
+    assert retried.skipped_unchanged_rows == 0
+    assert retried.accepted_rows == 1
+    assert retried.records[0]["_source_line_no"] == 2
+
+
+def test_state_store_keeps_newer_key_version_when_older_retry_flushes(tmp_path):
+    """旧重试不得把已存的新版本键回写为旧版本，否则后续增量会重放已处理的新行。"""
+
+    state_path = str(tmp_path / "state.json")
+    store = IngestStateStore(state_path)
+    store.flush(
+        "customs_declaration",
+        watermark=datetime(2024, 3, 3),
+        keys={"CUS2024003": "2024-03-03T00:00:00"},
+    )
+    store.flush(
+        "customs_declaration",
+        watermark=datetime(2024, 3, 1),
+        keys={"CUS2024003": "2024-03-01T00:00:00"},
+    )
+
+    reopened = IngestStateStore(state_path)
+    assert reopened.state("customs_declaration")["keys"]["CUS2024003"] == "2024-03-03T00:00:00"
+
+
+def test_state_store_accepts_mixed_timezone_watermarks(tmp_path):
+    """带时区偏移与不带偏移的水位混用不得抛 TypeError，且水位不回退。"""
+
+    store = IngestStateStore(str(tmp_path / "state.json"))
+    store.flush("customs_declaration", watermark=datetime(2024, 3, 1), keys={})
+    store.flush(
+        "customs_declaration",
+        watermark=datetime(2024, 3, 2, 8, tzinfo=timezone(timedelta(hours=8))),
+        keys={},
+    )
+
+    stored = store.watermark("customs_declaration")
+    assert stored.replace(tzinfo=None) == datetime(2024, 3, 2)
+    assert stored.tzinfo is None
 
 
 def test_failed_line_nos_lists_all_rejected_rows_beyond_sample_limit():

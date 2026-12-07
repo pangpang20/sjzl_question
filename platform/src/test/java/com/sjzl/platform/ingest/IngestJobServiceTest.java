@@ -202,7 +202,84 @@ class IngestJobServiceTest {
         verify(jobMapper).insert(captor.capture());
         assertThat(captor.getValue().getErrorsJson()).doesNotContain("12345");
         assertThat(captor.getValue().getErrorsJson()).contains("USCC_INVALID");
-        assertThat(captor.getValue().getErrorsJson()).contains("digest-1");
+        // 无盐确定性行哈希可被离线猜测/跨任务关联，不得随错误清单落库
+        assertThat(captor.getValue().getErrorsJson()).doesNotContain("digest-1");
+        assertThat(captor.getValue().getErrorsJson()).doesNotContain("raw_digest");
+    }
+
+    @Test
+    void incrementalNoOpImportIsSucceeded() {
+        when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "ingest-noop",
+                "total_rows", 2,
+                "accepted_rows", 0,
+                "rejected_rows", 0,
+                "skipped_before_watermark_rows", 1,
+                "skipped_unchanged_rows", 1,
+                "blocked", false)));
+
+        IngestJobView view = service.run(request("/data/customs.csv"), "alice");
+
+        assertThat(view.status()).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    void retrySkippingRequestedLinesIsPartial() {
+        IngestJob previous = new IngestJob();
+        previous.setId(21L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("incremental");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"line_no\":3},{\"line_no\":6}]");
+        when(jobMapper.selectById(21L)).thenReturn(previous);
+        when(algoClient.retry(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-partial",
+                "total_rows", 1,
+                "accepted_rows", 1,
+                "rejected_rows", 0,
+                "skipped_not_retried_rows", 1,
+                "blocked", false)));
+
+        IngestJobView view = service.retry(21L, null, "alice");
+
+        assertThat(view.status()).isEqualTo("PARTIAL");
+    }
+
+    @Test
+    void retryCoveringFewerRowsThanRequestedIsPartial() {
+        IngestJob previous = new IngestJob();
+        previous.setId(22L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("full");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"line_no\":3},{\"line_no\":6}]");
+        when(jobMapper.selectById(22L)).thenReturn(previous);
+        when(algoClient.retry(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-short",
+                "total_rows", 1,
+                "accepted_rows", 1,
+                "rejected_rows", 0,
+                "blocked", false)));
+
+        IngestJobView view = service.retry(22L, null, "alice");
+
+        assertThat(view.status()).isEqualTo("PARTIAL");
+    }
+
+    @Test
+    void legacyJobWithTruncatedErrorSamplesRefusesSilentPartialRetry() {
+        IngestJob previous = new IngestJob();
+        previous.setId(23L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("full");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setRejectedRows(5);
+        previous.setErrorsJson("[{\"line_no\":3},{\"line_no\":4}]");
+        when(jobMapper.selectById(23L)).thenReturn(previous);
+
+        assertThatThrownBy(() -> service.retry(23L, null, "alice"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("截断");
     }
 
     @Test
