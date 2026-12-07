@@ -352,14 +352,14 @@ def test_state_store_keeps_newer_key_version_with_mixed_timezone_versions(tmp_pa
     reopened = IngestStateStore(state_path)
     assert reopened.state('customs_declaration')['keys']['CUS2024003'] == '2024-03-03T00:00:00'
 
-    # 归一为 UTC naive = 2024-03-04T00:00:00，晚于已存版本，应覆盖为带偏移原文
+    # 归一为 UTC naive = 2024-03-04T00:00:00，晚于已存版本，应覆盖；落盘保留归一后的 naive 版本
     reopened.flush(
         'customs_declaration',
         watermark=None,
         keys={'CUS2024003': '2024-03-04T08:00:00+08:00'},
     )
     assert (
-        reopened.state('customs_declaration')['keys']['CUS2024003'] == '2024-03-04T08:00:00+08:00'
+        reopened.state('customs_declaration')['keys']['CUS2024003'] == '2024-03-04T00:00:00'
     )
 
 
@@ -397,3 +397,62 @@ def test_state_store_concurrent_flushes_keep_max_watermark(tmp_path):
     assert len(store.state('customs_declaration')['keys']) == count
     reopened = IngestStateStore(str(tmp_path / 'state.json'))
     assert reopened.watermark('customs_declaration') == datetime(2024, 3, count)
+
+
+def test_state_snapshot_is_isolated_from_concurrent_flush(tmp_path):
+    """state() 读取必须加锁并返回独立副本：并发 flush 不得改写调用方已取到的 known_keys 快照。"""
+
+    store = IngestStateStore(str(tmp_path / "state.json"))
+    store.flush(
+        "customs_declaration",
+        watermark=datetime(2024, 3, 1),
+        keys={"customs_declaration|CUS2024001": "2024-03-01T00:00:00"},
+    )
+
+    snapshot = store.state("customs_declaration")
+    store.flush(
+        "customs_declaration",
+        watermark=datetime(2024, 3, 5),
+        keys={"customs_declaration|CUS2024002": "2024-03-05T00:00:00"},
+    )
+
+    assert snapshot["keys"] == {"customs_declaration|CUS2024001": "2024-03-01T00:00:00"}
+    assert snapshot["watermark"] == "2024-03-01T00:00:00"
+
+
+def test_legacy_offset_key_versions_are_normalized_before_compare(tmp_path):
+    """修复前落盘的 +08:00 键版本必须先归一再比较并回写，否则同一行每次增量都被重复接受。"""
+
+    state_path = str(tmp_path / "state.json")
+    Path(state_path).write_text(
+        json.dumps(
+            {
+                "customs_declaration": {
+                    "watermark": "2024-03-01T08:00:00+08:00",
+                    "keys": {
+                        "customs_declaration|CUS2024001": "2024-03-01T08:00:00+08:00",
+                        "customs_declaration|CUS2024002": "2024-03-02T08:00:00+08:00",
+                        "customs_declaration|CUS2024003": "2024-03-03T08:00:00+08:00",
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    registry = MappingRegistry(str(CONFIG_DIR))
+    service = IngestService(registry, state_store=IngestStateStore(state_path))
+
+    first = service.run(
+        IngestRequest(source_sys="customs_declaration", content=CUSTOMS_CSV, mode="incremental")
+    )
+    second = service.run(
+        IngestRequest(source_sys="customs_declaration", content=CUSTOMS_CSV, mode="incremental")
+    )
+
+    assert first.accepted_rows == 0
+    assert first.skipped_unchanged_rows == 2  # CUS2024002 为校验失败行，不计入未变更跳过
+    assert first.rejected_rows == 1
+    assert second.accepted_rows == 0
+    assert second.skipped_unchanged_rows == 2
+    stored_keys = IngestStateStore(state_path).state("customs_declaration")["keys"]
+    assert all("+" not in version for version in stored_keys.values())
