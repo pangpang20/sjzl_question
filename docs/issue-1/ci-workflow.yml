@@ -1,0 +1,71 @@
+# 三端 CI 配置（安装到 .github/workflows/ci.yml 生效）
+#
+# 说明：本仓库开发用 Personal Access Token 缺少 GitHub `workflow` scope，
+# 无法通过 API 直接写入/推送 `.github/workflows/`。维护者获得 `workflow`
+# 权限后，将本文件复制为 `.github/workflows/ci.yml` 即可启用三端测试门禁。
+
+name: CI
+
+on:
+  push:
+    branches:
+      - "1.0.0.0"
+      - "feat/**"
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  algo:
+    name: algo (pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: algo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run tests
+        run: python -m pytest
+
+  platform:
+    name: platform (mvn test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: platform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Run tests
+        run: mvn -B -q test
+
+  web:
+    name: web (vitest + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Run tests
+        run: npm run test
+      - name: Build
+        run: npm run build

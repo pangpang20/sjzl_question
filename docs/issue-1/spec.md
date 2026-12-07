@@ -38,7 +38,7 @@
 | 未授权字段不得进入明文通道 | `build_plaintext_projection` / `assert_pprl_input` | `test_masking.py`、`POST /plaintext/projection` |
 | 质量报告含逐字段空值率与异常样例 | `QualityChecker`（字段级 null_rate/format_error_rate + 脱敏样例） | `test_quality.py` |
 | 不达标可阻断对齐 | `QualityReport.blocking` + 流水线闸门清空 `records` | `test_pipeline.py`、`test_quality.py` |
-| 每功能配测试并单独提交 | 9 个提交，测试与实现分离 | `git log` |
+| 每功能配测试并单独提交 | 测试与实现分离的原子提交 | `git log` |
 | 会话总结 | `agent_doc/sessions/2026-12-07-S1三端骨架与模块A.md` | — |
 
 ## 4. 范围内的设计约束
