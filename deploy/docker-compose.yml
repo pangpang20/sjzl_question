@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sjzl-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${SJZL_DB_NAME:-sjzl}
+      POSTGRES_USER: ${SJZL_DB_USER:-sjzl}
+      POSTGRES_PASSWORD: ${SJZL_DB_PASSWORD:-sjzl_dev_password}
+      TZ: Asia/Shanghai
+    ports:
+      - "${SJZL_DB_PORT:-5432}:5432"
+    volumes:
+      - sjzl-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SJZL_DB_USER:-sjzl} -d ${SJZL_DB_NAME:-sjzl}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  algo:
+    profiles: ["full"]
+    build:
+      context: ../algo
+    container_name: sjzl-algo
+    environment:
+      SJZL_ALGO_MASKING_SALT: ${SJZL_ALGO_MASKING_SALT:-change-me-in-production}
+      SJZL_ALGO_PLAINTEXT_MAX_LEVEL: ${SJZL_ALGO_PLAINTEXT_MAX_LEVEL:-L2}
+    ports:
+      - "${SJZL_ALGO_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  platform:
+    profiles: ["full"]
+    build:
+      context: ../platform
+    container_name: sjzl-platform
+    depends_on:
+      postgres:
+        condition: service_healthy
+      algo:
+        condition: service_healthy
+    environment:
+      SJZL_DB_URL: jdbc:postgresql://postgres:5432/${SJZL_DB_NAME:-sjzl}
+      SJZL_DB_USER: ${SJZL_DB_USER:-sjzl}
+      SJZL_DB_PASSWORD: ${SJZL_DB_PASSWORD:-sjzl_dev_password}
+      SJZL_ALGO_BASE_URL: http://algo:8080
+    ports:
+      - "${SJZL_PLATFORM_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "sh", "-c", "wget -qO- http://127.0.0.1:8081/api/v1/health >/dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+
+  web:
+    profiles: ["full"]
+    build:
+      context: ../web
+    container_name: sjzl-web
+    depends_on:
+      - platform
+    ports:
+      - "${SJZL_WEB_PORT:-5173}:80"
+
+volumes:
+  sjzl-pgdata:

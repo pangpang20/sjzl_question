@@ -1,0 +1,65 @@
+{
+  "source_sys": "tax_declaration",
+  "version": "1",
+  "description": "税务申报映射：纳税人申报口径 -> 标准实体字段",
+  "natural_key": ["source_sys", "source_record_key"],
+  "watermark_field": "occurred_at",
+  "defaults": {
+    "source_sys": "tax_declaration"
+  },
+  "rules": [
+    {
+      "target": "source_record_key",
+      "sources": ["申报表编号", "申报流水号", "tax_no"],
+      "required": true,
+      "transforms": ["trim", "upper"]
+    },
+    {
+      "target": "uscc",
+      "sources": ["纳税人识别号", "统一社会信用代码"],
+      "required": true,
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "ent_name",
+      "sources": ["纳税人名称", "企业名称"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "legal_rep",
+      "sources": ["法定代表人"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "industry_code",
+      "sources": ["行业代码"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "amount",
+      "sources": ["申报收入", "营业收入"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "tax_refund_amount",
+      "sources": ["退税额", "应退税额"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "currency",
+      "sources": ["币种"],
+      "default": "CNY",
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "occurred_at",
+      "sources": ["申报日期"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "status",
+      "sources": ["申报状态"],
+      "transforms": ["trim"]
+    }
+  ]
+}

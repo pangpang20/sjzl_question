@@ -1,0 +1,232 @@
+// 跨层契约：平台层（Java）↔ 算法层（Python）。
+//
+// 设计约定：
+//   1. 字段一律 snake_case，与算法层 Pydantic 模型、平台层 DTO 保持一致；
+//   2. 模块 A 走 gRPC 同步标准化，批量/长任务走 Kafka 异步（S2 起启用）；
+//   3. 任何响应不得携带敏感明文字段值，只允许计数、错误定位、签名与脱敏摘要。
+syntax = "proto3";
+
+package sjzl.alignment.v1;
+
+option java_multiple_files = true;
+option java_package = "com.sjzl.contracts.alignment.v1";
+option java_outer_classname = "AlignmentContracts";
+
+// ---------------------------------------------------------------------------
+// 模块 A：数据接入与标准化（FR-A1 ~ FR-A3）
+// ---------------------------------------------------------------------------
+service IngestService {
+  // 全量/增量导入并标准化；失败行定位到 source_sys + row_no + line_no + field。
+  rpc Standardize(StandardizeRequest) returns (StandardizeReport);
+  // 按物理行号重试失败行。
+  rpc RetryLines(RetryRequest) returns (StandardizeReport);
+}
+
+message StandardizeRequest {
+  string source_sys = 1;          // customs_declaration / tax_declaration / ...
+  string mode = 2;                // full | incremental
+  string path = 3;                // 服务端文件路径（与 content 二选一）
+  bytes content = 4;              // 内联内容（仅联调/小批量）
+  string format = 5;              // csv | jsonl | json
+  string mapping_version = 6;     // 为空取最新
+  string since = 7;               // 增量水印（ISO-8601）
+  bool strict = 8;                // 严格模式：任一行失败整批阻断
+  int32 max_error_samples = 9;
+  QualityThresholds thresholds = 10;
+}
+
+message RetryRequest {
+  string source_sys = 1;
+  string path = 2;
+  bytes content = 3;
+  string mapping_version = 4;
+  repeated int32 line_nos = 5;    // 待重试的物理行号
+}
+
+message QualityThresholds {
+  double required_null_rate_max = 1;
+  double null_rate_max = 2;
+  double format_error_rate_max = 3;
+  double duplicate_rate_max = 4;
+  int32 pk_conflict_max = 5;
+  int32 min_rows = 6;
+}
+
+message StandardizeReport {
+  string job_ref = 1;
+  string source_sys = 2;
+  string mode = 3;
+  string mapping_version = 4;
+  string mapping_signature = 5;
+  int32 total_rows = 6;
+  int32 accepted_rows = 7;
+  int32 rejected_rows = 8;
+  bool blocked = 9;
+  string block_reason = 10;
+  repeated RowError errors = 11;
+  QualityReport quality = 12;
+  ClassificationAudit classification = 13;
+  repeated string warnings = 14;
+}
+
+message RowError {
+  int32 row_no = 1;
+  int32 line_no = 2;
+  string raw_digest = 3;
+  repeated FieldError errors = 4;
+}
+
+message FieldError {
+  string code = 1;
+  string field = 2;
+  string source_field = 3;
+  string message = 4;
+}
+
+message QualityReport {
+  int32 total_rows = 1;
+  bool passed = 2;
+  bool blocking = 3;
+  double duplicate_rate = 4;
+  int32 pk_conflict_count = 5;
+  repeated FieldQuality fields = 6;
+  repeated string failing_checks = 7;
+}
+
+message FieldQuality {
+  string field = 1;
+  double null_rate = 2;
+  double format_error_rate = 3;
+  repeated string sample_masked = 4;   // 已脱敏样例，不含明文
+  bool passed = 5;
+}
+
+message ClassificationAudit {
+  string ruleset_version = 1;
+  string ruleset_signature = 2;
+  repeated Decision decisions = 3;
+}
+
+message Decision {
+  string field = 1;
+  string level = 2;      // L1 公开 / L2 内部 / L3 敏感 / L4 重要 / L5 核心
+  string action = 3;     // keep | mask | hash | tokenize | drop
+  string rule_id = 4;
+}
+
+// ---------------------------------------------------------------------------
+// 模块 B：PPRL 保密对齐（S2）
+// ---------------------------------------------------------------------------
+service AlignmentService {
+  rpc PPRLAlign(PPRLRequest) returns (PPRLResponse);
+  rpc EntityResolve(ERRequest) returns (ERResponse);
+  rpc FraudDetect(FraudRequest) returns (FraudResponse);
+}
+
+message PPRLRequest {
+  string batch_id = 1;
+  repeated string blocking_keys = 2;   // HMAC 混淆分块键，不含明文
+  repeated bytes name_bloom = 3;       // q-gram 布隆编码
+  repeated bytes paillier_cipher = 4;  // 数值密文
+  double dp_epsilon = 5;               // 差分隐私 ε ∈ [1,3]
+}
+
+message PPRLResponse {
+  repeated MatchPair pairs = 1;
+  int32 intersection_cardinality = 2;  // PSI-CA 只返回基数
+  bool noise_applied = 3;
+}
+
+message MatchPair {
+  string a_ref = 1;
+  string b_ref = 2;
+  double match_weight = 3;
+  double confidence = 4;
+  string decision = 5;   // match | possible | unmatched
+}
+
+// ---------------------------------------------------------------------------
+// 模块 C：实体解析与对齐（S3）
+// ---------------------------------------------------------------------------
+message ERRequest {
+  string batch_id = 1;
+  repeated EntityRecord records = 2;
+  repeated ConstraintSpec constraints = 3;
+}
+
+message EntityRecord {
+  string record_ref = 1;
+  string uscc = 2;
+  string ent_name = 3;
+  string address = 4;
+  string legal_rep = 5;
+  string valid_from = 6;
+  string valid_to = 7;
+}
+
+message ConstraintSpec {
+  string kind = 1;      // temporal_overlap | monotonic_rename | transitivity | unique_subject
+  bool hard = 2;        // 硬约束 / 软约束（带惩罚）
+  double penalty = 3;
+}
+
+message ERResponse {
+  repeated Cluster clusters = 1;
+  repeated ConstraintConflict conflicts = 2;
+  double f1_baseline = 3;   // Ditto 基线
+  double f1_gnn = 4;        // 本批次 GNN 结果（须证明相对基线有增量）
+}
+
+message Cluster {
+  string global_id = 1;           // MDM 全局唯一 ID
+  repeated string record_refs = 2;
+  double confidence = 3;
+}
+
+message ConstraintConflict {
+  string kind = 1;
+  repeated string record_refs = 2;
+  string reason = 3;
+}
+
+// ---------------------------------------------------------------------------
+// 模块 D：闭环反骗税（S4）
+// ---------------------------------------------------------------------------
+message FraudRequest {
+  string batch_id = 1;
+  repeated TradeFlow flows = 2;
+  double price_deviation_threshold = 3;
+  int32 ring_time_window_days = 4;
+}
+
+message TradeFlow {
+  string biz_no = 1;
+  string source_sys = 2;
+  string hs_code = 3;
+  double qty = 4;
+  double amount = 5;
+  string currency = 6;
+  string occurred_at = 7;
+  string container_no = 8;
+  string voyage_no = 9;
+  double forex_receipt_amount = 10;
+  double tax_refund_amount = 11;
+}
+
+message FraudResponse {
+  repeated FraudSignal signals = 1;
+  repeated GroupScore groups = 2;
+}
+
+message FraudSignal {
+  string kind = 1;              // flow_ring | price_anomaly | three_flow_mismatch
+  repeated string evidence = 2; // 证据链（单号/箱号/航次/时间）
+  double deviation = 3;
+  string explanation = 4;
+}
+
+message GroupScore {
+  string global_id = 1;
+  int32 risk_score = 2;               // 0~100
+  map<string, double> risk_factors = 3; // 分项归因
+}
