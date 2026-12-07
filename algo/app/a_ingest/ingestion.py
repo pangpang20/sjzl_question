@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -117,6 +118,7 @@ class IngestStateStore:
     def __init__(self, path: str | None = None):
         self.path = path
         self._data: dict[str, dict] = {}
+        self._lock = threading.Lock()
         if path and os.path.exists(path):
             try:
                 with open(path, encoding="utf-8") as handle:
@@ -128,21 +130,23 @@ class IngestStateStore:
         return dict(self._data.get(source_sys, {}))
 
     def flush(self, source_sys: str, *, watermark: datetime | None, keys: dict[str, str]) -> None:
-        entry = self._data.setdefault(source_sys, {"watermark": None, "keys": {}})
-        if watermark is not None:
-            # 水位只进不退：重试较旧的失败行不得把增量断点回拨，否则后续增量会重放区间数据
-            normalized = _naive(watermark)
-            current = self.watermark(source_sys)
-            if current is None or normalized > current:
-                entry["watermark"] = normalized.isoformat()
-        # 键版本同样只进不退：较旧的重试不得覆盖较新的存储版本，否则新行会被判为已变更反复处理
-        for key, version in keys.items():
-            existing = entry["keys"].get(key)
-            if existing is None or _version_newer(version, existing):
-                entry["keys"][key] = version
-        if self.path:
-            with open(self.path, "w", encoding="utf-8") as handle:
-                json.dump(self._data, handle, ensure_ascii=False, indent=2)
+        # 并发 flush 的读-比较-写必须串行：否则旧刷新可能晚于新刷新落盘，水位/键版本回退
+        with self._lock:
+            entry = self._data.setdefault(source_sys, {"watermark": None, "keys": {}})
+            if watermark is not None:
+                # 水位只进不退：重试较旧的失败行不得把增量断点回拨，否则后续增量会重放区间数据
+                normalized = _naive(watermark)
+                current = self.watermark(source_sys)
+                if current is None or normalized > current:
+                    entry["watermark"] = normalized.isoformat()
+            # 键版本同样只进不退：较旧的重试不得覆盖较新的存储版本，否则新行会被判为已变更反复处理
+            for key, version in keys.items():
+                existing = entry["keys"].get(key)
+                if existing is None or _version_newer(version, existing):
+                    entry["keys"][key] = version
+            if self.path:
+                with open(self.path, "w", encoding="utf-8") as handle:
+                    json.dump(self._data, handle, ensure_ascii=False, indent=2)
 
     def watermark(self, source_sys: str) -> datetime | None:
         raw = self._data.get(source_sys, {}).get("watermark")
