@@ -32,7 +32,7 @@
 | 算法层 `/health` | `GET /health`、`/ready` | `test_health.py` + 实机 curl |
 | 增量/全量导入 | `IngestService.run`（mode=full/incremental + 水印状态库） | `test_ingestion.py` 5 项 |
 | 字段映射可配置 | `MappingConfig` + `config/mapping.*.json` + 平台层版本化保存 | `test_mapping.py`、映射校验/保存集成测试 |
-| 错误行可定位、可重试 | `RowError`（row_no/line_no/field/code）+ `retry_lines` | `test_ingestion.py`、`POST /ingest/jobs/{id}/retry` 集成测试 |
+| 错误行可定位、可重试 | `RowError`（row_no/line_no/field/code/raw_digest）+ `retry_lines`（幂等 + 源行指纹校验） | `test_ingestion.py`、`test_retry_consistency.py`、`POST /ingest/jobs/{id}/retry` 集成测试 |
 | 分类分级可配置可审计 | `classification_rules.json`（版本 + 签名）+ `ClassificationAudit` | `test_classification.py`、`GET /classify/ruleset` |
 | 敏感字段脱敏/加密出域 | `Desensitizer`（mask/hash/tokenize/drop，安全默认强制降级） | `test_masking.py` |
 | 未授权字段不得进入明文通道 | `build_plaintext_projection` / `assert_pprl_input` | `test_masking.py`、`POST /plaintext/projection` |
