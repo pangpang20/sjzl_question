@@ -118,16 +118,32 @@ class IngestStateStore:
     def __init__(self, path: str | None = None):
         self.path = path
         self._data: dict[str, dict] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         if path and os.path.exists(path):
             try:
                 with open(path, encoding="utf-8") as handle:
                     self._data = json.load(handle)
             except (OSError, json.JSONDecodeError):
                 self._data = {}
+            # 存量状态可能由修复前的构建写入（键版本带 +08:00 偏移），载入时即归一，
+            # 避免与归一后的新版本字符串不等、导致同一行每次增量都被重复接受
+            for entry in self._data.values():
+                if isinstance(entry, dict) and isinstance(entry.get("keys"), dict):
+                    entry["keys"] = {
+                        key: _normalize_version(version)
+                        for key, version in entry["keys"].items()
+                    }
 
     def state(self, source_sys: str) -> dict:
-        return dict(self._data.get(source_sys, {}))
+        # 读侧与 flush 共用同一把锁并返回独立副本：否则 known_keys 快照可能读到并发 flush 的中间状态，
+        # 同一 source_sys 并发导入会重复接受同一行。存量键版本在读取时归一，兼容修复前落盘的带偏移版本。
+        with self._lock:
+            entry = self._data.get(source_sys, {})
+            keys = {
+                key: _normalize_version(version)
+                for key, version in (entry.get("keys") or {}).items()
+            }
+            return {"watermark": entry.get("watermark"), "keys": keys}
 
     def flush(self, source_sys: str, *, watermark: datetime | None, keys: dict[str, str]) -> None:
         # 并发 flush 的读-比较-写必须串行：否则旧刷新可能晚于新刷新落盘，水位/键版本回退
@@ -140,16 +156,19 @@ class IngestStateStore:
                 if current is None or normalized > current:
                     entry["watermark"] = normalized.isoformat()
             # 键版本同样只进不退：较旧的重试不得覆盖较新的存储版本，否则新行会被判为已变更反复处理
+            # 版本先归一再比较/落盘：存量带偏移版本与归一后版本同一时刻必须视为相同
             for key, version in keys.items():
+                candidate = _normalize_version(version)
                 existing = entry["keys"].get(key)
-                if existing is None or _version_newer(version, existing):
-                    entry["keys"][key] = version
+                if existing is None or _version_newer(candidate, _normalize_version(existing)):
+                    entry["keys"][key] = candidate
             if self.path:
                 with open(self.path, "w", encoding="utf-8") as handle:
                     json.dump(self._data, handle, ensure_ascii=False, indent=2)
 
     def watermark(self, source_sys: str) -> datetime | None:
-        raw = self._data.get(source_sys, {}).get("watermark")
+        with self._lock:
+            raw = self._data.get(source_sys, {}).get("watermark")
         if not raw:
             return None
         try:
@@ -417,6 +436,19 @@ def _naive(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value
     return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _normalize_version(value: str) -> str:
+    """把键版本字符串归一到 UTC naive 的 ISO 形式；不可解析的版本原样返回。"""
+
+    text = str(value or "")
+    if not text:
+        return text
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    return _naive(parsed).isoformat()
 
 
 def _version_newer(candidate: str, existing: str) -> bool:
