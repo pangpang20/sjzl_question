@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -140,3 +141,72 @@ def test_state_store_persists_watermark(tmp_path):
 
     assert reopened.watermark("customs_declaration") == datetime(2024, 3, 3)
     assert Path(store_path).exists()
+
+def test_error_payload_does_not_embed_field_values(service):
+    result = service.run(IngestRequest(source_sys="customs_declaration", content=CUSTOMS_CSV))
+
+    payload = json.dumps(result.as_dict(include_records=False), ensure_ascii=False)
+
+    assert result.rejected_rows == 1
+    assert result.errors[0]["errors"][0]["code"] == "USCC_INVALID"
+    assert "12345" not in payload
+    assert "非法: 12345" not in payload
+
+
+def test_retry_lines_in_incremental_mode_bypasses_watermark(tmp_path):
+    registry = MappingRegistry(str(CONFIG_DIR))
+    service = IngestService(registry, state_store=IngestStateStore(str(tmp_path / "state.json")))
+    path = tmp_path / "customs.csv"
+    path.write_text(CUSTOMS_CSV, encoding="utf-8")
+
+    first = service.run(IngestRequest(source_sys="customs_declaration", path=str(path)))
+    failed_line = first.errors[0]["line_no"]
+
+    fixed = CUSTOMS_CSV.replace("CUS2024002,12345", "CUS2024002,91310000MA1K35Q123")
+    path.write_text(fixed, encoding="utf-8")
+    retried = service.retry_lines(
+        IngestRequest(source_sys="customs_declaration", path=str(path), mode="incremental"),
+        [failed_line],
+    )
+
+    assert retried.accepted_rows == 1
+    assert retried.skipped_before_watermark_rows == 0
+
+
+def test_retry_does_not_regress_stored_watermark(tmp_path):
+    state_path = str(tmp_path / "state.json")
+    registry = MappingRegistry(str(CONFIG_DIR))
+    service = IngestService(registry, state_store=IngestStateStore(state_path))
+    path = tmp_path / "customs.csv"
+    path.write_text(CUSTOMS_CSV, encoding="utf-8")
+
+    first = service.run(IngestRequest(source_sys="customs_declaration", path=str(path)))
+    failed_line = first.errors[0]["line_no"]
+
+    # 被重试的失败行水位（2024-03-02）早于已记录水位（2024-03-03）
+    fixed = CUSTOMS_CSV.replace("CUS2024002,12345", "CUS2024002,91310000MA1K35Q123")
+    path.write_text(fixed, encoding="utf-8")
+    service.retry_lines(IngestRequest(source_sys="customs_declaration", path=str(path)), [failed_line])
+
+    assert IngestStateStore(state_path).watermark("customs_declaration") == datetime(2024, 3, 3)
+
+
+def test_failed_line_nos_lists_all_rejected_rows_beyond_sample_limit():
+    registry = MappingRegistry(str(CONFIG_DIR))
+    service = IngestService(registry)
+    header = CUSTOMS_CSV.splitlines()[0]
+    rows = [
+        f"CUSX{i},12345,甲公司,8471300000,10,100,USD,2024-03-0{i},CSLU123456{i},V.1,C39"
+        for i in range(1, 6)
+    ]
+    content = header + "\n" + "\n".join(rows) + "\n"
+
+    result = service.run(
+        IngestRequest(source_sys="customs_declaration", content=content, max_error_samples=2)
+    )
+
+    assert result.rejected_rows == 5
+    assert len(result.errors) == 2
+    assert result.errors_truncated is True
+    payload = result.as_dict(include_records=False)
+    assert payload["failed_line_nos"] == [2, 3, 4, 5, 6]

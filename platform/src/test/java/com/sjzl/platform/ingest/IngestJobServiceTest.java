@@ -178,4 +178,69 @@ class IngestJobServiceTest {
 
         assertThatThrownBy(() -> service.get(404L)).hasMessageContaining("导入任务不存在");
     }
+
+    @Test
+    void persistedErrorsStripBusinessValues() {
+        when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "ingest-plain",
+                "total_rows", 1,
+                "accepted_rows", 0,
+                "rejected_rows", 1,
+                "blocked", false,
+                "errors", List.of(Map.of(
+                        "row_no", 2,
+                        "line_no", 3,
+                        "raw_digest", "digest-1",
+                        "errors", List.of(Map.of(
+                                "code", "USCC_INVALID",
+                                "field", "uscc",
+                                "message", "统一社会信用代码非法: 12345")))))));
+
+        service.run(request("/data/customs.csv"), "alice");
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(jobMapper).insert(captor.capture());
+        assertThat(captor.getValue().getErrorsJson()).doesNotContain("12345");
+        assertThat(captor.getValue().getErrorsJson()).contains("USCC_INVALID");
+        assertThat(captor.getValue().getErrorsJson()).contains("digest-1");
+    }
+
+    @Test
+    void retryUsesFullFailedLineListBeyondErrorSamples() {
+        IngestJob previous = new IngestJob();
+        previous.setId(11L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("full");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"row_no\":2,\"line_no\":3}]");
+        previous.setFailedLineNosJson("[3,6,9]");
+        when(jobMapper.selectById(11L)).thenReturn(previous);
+
+        ArgumentCaptor<Map<String, Object>> bodyCaptor = ArgumentCaptor.forClass(Map.class);
+        when(algoClient.retry(bodyCaptor.capture())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-full",
+                "total_rows", 3,
+                "accepted_rows", 3,
+                "rejected_rows", 0,
+                "blocked", false,
+                "mapping_version", "1")));
+
+        service.retry(11L, null, "alice");
+
+        assertThat(bodyCaptor.getValue().get("line_nos")).isEqualTo(List.of(3, 6, 9));
+    }
+
+    @Test
+    void noAcceptedAndNoRejectedIsNotReportedAsSucceeded() {
+        when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "ingest-skipped",
+                "total_rows", 1,
+                "accepted_rows", 0,
+                "rejected_rows", 0,
+                "blocked", false)));
+
+        IngestJobView view = service.run(request("/data/customs.csv"), "alice");
+
+        assertThat(view.status()).isNotEqualTo("SUCCEEDED");
+    }
 }
