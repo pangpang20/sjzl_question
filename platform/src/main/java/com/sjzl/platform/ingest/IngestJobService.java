@@ -75,7 +75,11 @@ public class IngestJobService {
             result = unwrap(algoClient.ingest(body));
         } catch (AlgoUnavailableException exception) {
             // 失败留痕必须在独立的提交路径上，否则随业务事务一起回滚，审计就丢了
-            transactionOperations.executeWithoutResult(status -> persistFailure(request, exception.getMessage()));
+            transactionOperations.executeWithoutResult(status -> {
+                IngestJob failed = persistFailedJob(request, exception.getMessage());
+                auditService.record("INGEST_RUN_FAILED", "system", "source_sys=" + request.sourceSys(), null,
+                        failureDetail(failed, exception.getMessage()));
+            });
             throw exception;
         }
 
@@ -122,6 +126,15 @@ public class IngestJobService {
         try {
             result = unwrap(algoClient.retry(body));
         } catch (AlgoUnavailableException exception) {
+            // 重试失败同样要落 FAILED 任务 + 审计（与 run() 同一条留痕路径），否则平台库与审计中无记录
+            transactionOperations.executeWithoutResult(status -> {
+                IngestJob failed = persistFailedJob(source, exception.getMessage());
+                Map<String, Object> detail = failureDetail(failed, exception.getMessage());
+                detail.put("retry_of_job_id", jobId);
+                detail.put("retried_line_nos", lineNos);
+                auditService.record("INGEST_RETRY_FAILED", operator, "source_sys=" + source.sourceSys(), null,
+                        detail);
+            });
             throw exception;
         }
 
@@ -219,7 +232,8 @@ public class IngestJobService {
         return job;
     }
 
-    private void persistFailure(IngestRunRequest request, String message) {
+    /** 落 FAILED 任务行（run/retry 共用），审计由调用方在同一事务内补写。 */
+    private IngestJob persistFailedJob(IngestRunRequest request, String message) {
         IngestJob job = new IngestJob();
         job.setJobRef("failed-" + request.sourceSys() + "-" + System.currentTimeMillis());
         job.setSourceSys(request.sourceSys());
@@ -235,9 +249,13 @@ public class IngestJobService {
         job.setCreatedAt(LocalDateTime.now());
         job.setFinishedAt(LocalDateTime.now());
         jobMapper.insert(job);
+        return job;
+    }
+
+    private Map<String, Object> failureDetail(IngestJob job, String message) {
         Map<String, Object> detail = auditDetail(job);
         detail.put("error", message);
-        auditService.record("INGEST_RUN_FAILED", "system", "source_sys=" + request.sourceSys(), null, detail);
+        return detail;
     }
 
     private static String sourceRefOf(IngestRunRequest request) {
