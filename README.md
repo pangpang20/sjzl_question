@@ -47,9 +47,9 @@ npm install && npm run dev                                # http://localhost:517
 ## 测试
 
 ```bash
-cd algo     && .venv/bin/python -m pytest        # 114 项
-cd platform && mvn test                          # 17 项（含 H2 集成测试）
-cd web      && npm run test && npm run build      # 10 项 + 类型检查/构建
+cd algo     && .venv/bin/python -m pytest        # 131 项
+cd platform && mvn test                          # 24 项（含 H2 集成测试）
+cd web      && npm run test && npm run build     # 10 项 + 类型检查/构建
 ```
 
 ## 里程碑
