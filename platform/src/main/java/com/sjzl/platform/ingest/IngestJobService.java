@@ -81,7 +81,7 @@ public class IngestJobService {
 
         IngestRunRequest effective = request;
         return transactionOperations.execute(status -> {
-            IngestJob job = persist(effective, result, sourceRefOf(effective));
+            IngestJob job = persist(effective, result, sourceRefOf(effective), null);
             auditService.record("INGEST_RUN", operator, "source_sys=" + effective.sourceSys(), null, auditDetail(job));
             return view(job);
         });
@@ -128,7 +128,7 @@ public class IngestJobService {
         }
 
         return transactionOperations.execute(status -> {
-            IngestJob job = persist(source, result, source.path() != null ? source.path() : INLINE_SOURCE);
+            IngestJob job = persist(source, result, source.path() != null ? source.path() : INLINE_SOURCE, lineNos.size());
             Map<String, Object> detail = auditDetail(job);
             detail.put("retry_of_job_id", jobId);
             detail.put("retried_line_nos", lineNos);
@@ -189,7 +189,7 @@ public class IngestJobService {
         return response == null ? Map.of() : response;
     }
 
-    private IngestJob persist(IngestRunRequest request, Map<String, Object> result, String sourceRef) {
+    private IngestJob persist(IngestRunRequest request, Map<String, Object> result, String sourceRef, Integer requestedLines) {
         IngestJob job = new IngestJob();
         job.setJobRef(str(result.get("job_ref"), "algo-unknown"));
         job.setSourceSys(request.sourceSys());
@@ -205,7 +205,12 @@ public class IngestJobService {
         job.setErrorsTruncated(Boolean.TRUE.equals(result.get("errors_truncated")));
         job.setFailedLineNosJson(writeFailedLineNos(result.get("failed_line_nos"), result.get("errors")));
         job.setSourceRef(sourceRef);
-        job.setStatus(resolveStatus(job, result));
+        String status = resolveStatus(job, result, requestedLines);
+        job.setStatus(status);
+        if ("FAILED".equals(status) && job.getBlockReason() == null) {
+            // 重试请求的物理行在源文件中不存在（源已变更）→ 一条也没处理到，必须留痕
+            job.setBlockReason("重试未命中任何请求的失败行：源文件中不存在对应物理行");
+        }
         job.setCreatedAt(LocalDateTime.now());
         job.setFinishedAt(LocalDateTime.now());
         jobMapper.insert(job);
@@ -242,7 +247,17 @@ public class IngestJobService {
         return request.path() != null ? request.path() : INLINE_SOURCE;
     }
 
-    private static String resolveStatus(IngestJob job, Map<String, Object> result) {
+    /**
+     * 任务状态推断。
+     *
+     * <p>{@code requestedLines} 非空表示本次为失败行重试：重试必须至少真正处理到一条请求行，
+     * 否则（源文件已变更、物理行不存在）不能报成功。</p>
+     *
+     * <p>普通运行中「既无 accepted 又无 rejected，但 total&gt;0」有两种可能：增量水印/去重把
+     * 整批行正常跳过（无操作的成功），或行被莫名丢弃（异常，按 PARTIAL 暴露）。用算法层
+     * 的跳过计数区分两者，避免把正常增量误判为部分失败。</p>
+     */
+    private static String resolveStatus(IngestJob job, Map<String, Object> result, Integer requestedLines) {
         Object status = result.get("status");
         if (status instanceof String text && !text.isBlank()) {
             return text;
@@ -256,9 +271,15 @@ public class IngestJobService {
         if (rejected > 0) {
             return "PARTIAL";
         }
-        // 无 accepted 且无 rejected 却处理了行，不能报 SUCCEEDED（如重试被水印跳过）
+        if (requestedLines != null) {
+            // 重试请求的失败行一条都没落地（total=0 表示源文件里没有这些物理行）
+            return total <= 0 || accepted <= 0 ? "FAILED" : "SUCCEEDED";
+        }
         if (total > 0 && accepted == 0) {
-            return "PARTIAL";
+            int skipped = number(result.get("skipped_unchanged_rows"))
+                    + number(result.get("skipped_before_watermark_rows"));
+            // 全部行都被增量水印/去重正常跳过 = 无操作的成功；否则视为静默丢行
+            return skipped >= total ? "SUCCEEDED" : "PARTIAL";
         }
         return "SUCCEEDED";
     }

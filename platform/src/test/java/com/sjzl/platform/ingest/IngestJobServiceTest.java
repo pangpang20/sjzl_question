@@ -245,4 +245,48 @@ class IngestJobServiceTest {
 
         assertThat(view.status()).isEqualTo("PARTIAL");
     }
+
+    @Test
+    void fullySkippedIncrementalRunIsReportedSuccess() {
+        // 增量全部被水印/去重正常跳过 = 无操作的成功，不得误判 PARTIAL
+        when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "ingest-skip",
+                "mode", "incremental",
+                "total_rows", 2,
+                "accepted_rows", 0,
+                "rejected_rows", 0,
+                "skipped_before_watermark_rows", 1,
+                "skipped_unchanged_rows", 1,
+                "blocked", false)));
+
+        IngestJobView view = service.run(
+                new IngestRunRequest("customs_declaration", "incremental", "/data/customs.csv",
+                        null, null, null, null, null, null, false, null),
+                "alice");
+
+        assertThat(view.status()).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    void retryThatMatchesNoRequestedLineIsFailed() {
+        IngestJob previous = new IngestJob();
+        previous.setId(12L);
+        previous.setSourceSys("customs_declaration");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"line_no\":3}]");
+        when(jobMapper.selectById(12L)).thenReturn(previous);
+        // 源文件已变更：请求的物理行不存在，算法层一条也没处理到
+        when(algoClient.retry(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-miss",
+                "total_rows", 0,
+                "accepted_rows", 0,
+                "rejected_rows", 0,
+                "skipped_not_retried_rows", 4,
+                "blocked", false)));
+
+        IngestJobView view = service.retry(12L, null, "alice");
+
+        assertThat(view.status()).isEqualTo("FAILED");
+        assertThat(view.blockReason()).contains("重试未命中任何请求的失败行");
+    }
 }
