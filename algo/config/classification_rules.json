@@ -1,0 +1,108 @@
+{
+  "ruleset_version": "1.0.0",
+  "default_level": "L2",
+  "default_action": "mask",
+  "rules": [
+    {
+      "id": "R-CUS-DETAIL",
+      "priority": 10,
+      "sources": ["customs_declaration", "import_declaration"],
+      "fields": ["qty", "amount", "container_no", "voyage_no"],
+      "level": "L3",
+      "action": "mask",
+      "category": "报关明细",
+      "reason": "PRD FR-A2：报关明细标记为敏感级，出域前须脱敏"
+    },
+    {
+      "id": "R-TAX-DETAIL",
+      "priority": 11,
+      "sources": ["tax_declaration"],
+      "fields": ["amount"],
+      "level": "L3",
+      "action": "mask",
+      "category": "纳税明细",
+      "reason": "PRD FR-A2：纳税明细标记为敏感级，出域前须脱敏"
+    },
+    {
+      "id": "R-USCC",
+      "priority": 20,
+      "fields": ["uscc", "counterparty_uscc"],
+      "level": "L3",
+      "action": "tokenize",
+      "category": "主体标识",
+      "reason": "统一社会信用代码可唯一定位主体，出域使用稳定假名 token"
+    },
+    {
+      "id": "R-LEGAL-REP",
+      "priority": 21,
+      "fields": ["legal_rep"],
+      "level": "L3",
+      "action": "tokenize",
+      "category": "个人信息",
+      "reason": "法定代表人属个人信息（《个人信息保护法》），出域假名化"
+    },
+    {
+      "id": "R-ADDRESS",
+      "priority": 22,
+      "fields": ["address"],
+      "level": "L3",
+      "action": "mask",
+      "category": "个人信息",
+      "reason": "地址可识别自然人/经营场所，出域保留首尾字符"
+    },
+    {
+      "id": "R-FINANCE-AMOUNT",
+      "priority": 30,
+      "fields": ["tax_refund_amount", "forex_receipt_amount"],
+      "level": "L4",
+      "action": "hash",
+      "category": "资金流",
+      "reason": "退税/收汇金额属重要级数据，出域仅保留不可逆摘要"
+    },
+    {
+      "id": "R-BIZ-AMOUNT",
+      "priority": 200,
+      "fields": ["qty", "amount"],
+      "level": "L3",
+      "action": "mask",
+      "category": "业务金额",
+      "reason": "非报关/纳税来源的金额字段按敏感级处理"
+    },
+    {
+      "id": "R-DOC-NO",
+      "priority": 210,
+      "fields": ["biz_no", "source_record_key"],
+      "level": "L2",
+      "action": "keep",
+      "category": "业务单号",
+      "reason": "业务单号用于内部检索与溯源，属内部级，可在受控范围内保留"
+    },
+    {
+      "id": "R-ENTERPRISE-NAME",
+      "priority": 220,
+      "fields": ["ent_name"],
+      "level": "L2",
+      "action": "keep",
+      "category": "企业标识",
+      "reason": "企业名称为登记公示信息，内部级"
+    },
+    {
+      "id": "R-PUBLIC-CODE",
+      "priority": 230,
+      "fields": ["hs_code", "industry_code", "port_code", "currency", "source_sys", "status"],
+      "level": "L1",
+      "action": "keep",
+      "category": "公开编码",
+      "reason": "编码类字段本身为公开标准，可明文使用"
+    },
+    {
+      "id": "R-TIME",
+      "priority": 240,
+      "fields": ["occurred_at", "valid_from", "valid_to"],
+      "level": "L2",
+      "action": "keep",
+      "category": "时间",
+      "reason": "业务时间属内部级，用于时序约束与回流环判定"
+    }
+  ]
+}

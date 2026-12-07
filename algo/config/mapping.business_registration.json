@@ -1,0 +1,65 @@
+{
+  "source_sys": "business_registration",
+  "version": "1",
+  "description": "工商登记映射：登记口径 -> 标准实体字段（含更名/注销时序）",
+  "natural_key": ["source_sys", "source_record_key"],
+  "watermark_field": "occurred_at",
+  "defaults": {
+    "source_sys": "business_registration"
+  },
+  "rules": [
+    {
+      "target": "source_record_key",
+      "sources": ["登记流水号", "注册号"],
+      "required": true,
+      "transforms": ["trim", "upper"]
+    },
+    {
+      "target": "uscc",
+      "sources": ["统一社会信用代码", "注册号"],
+      "required": true,
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "ent_name",
+      "sources": ["企业名称", "名称"],
+      "required": true,
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "legal_rep",
+      "sources": ["法定代表人", "法人"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "address",
+      "sources": ["住所", "注册地址"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "industry_code",
+      "sources": ["行业代码", "国民经济行业"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "status",
+      "sources": ["登记状态", "经营状态"],
+      "transforms": ["trim"]
+    },
+    {
+      "target": "valid_from",
+      "sources": ["成立日期", "设立日期"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "valid_to",
+      "sources": ["注销日期", "吊销日期"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "occurred_at",
+      "sources": ["最后变更日期", "成立日期"],
+      "transforms": ["normalize"]
+    }
+  ]
+}

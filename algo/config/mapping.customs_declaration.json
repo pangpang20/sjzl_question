@@ -1,0 +1,89 @@
+{
+  "source_sys": "customs_declaration",
+  "version": "1",
+  "description": "出口报关单映射：海关口径列名 -> 标准实体字段",
+  "natural_key": ["source_sys", "source_record_key"],
+  "watermark_field": "occurred_at",
+  "defaults": {
+    "source_sys": "customs_declaration"
+  },
+  "rules": [
+    {
+      "target": "source_record_key",
+      "sources": ["报关单号", "declaration_no"],
+      "required": true,
+      "transforms": ["trim", "upper"]
+    },
+    {
+      "target": "uscc",
+      "sources": ["境内收发货人代码", "统一社会信用代码", "uscc"],
+      "required": true,
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "ent_name",
+      "sources": ["境内收发货人名称", "企业名称", "ent_name"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "legal_rep",
+      "sources": ["法人", "法定代表人"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "address",
+      "sources": ["企业地址", "注册地址"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "industry_code",
+      "sources": ["行业代码", "行业码"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "biz_no",
+      "sources": ["报关单号", "declaration_no"],
+      "transforms": ["trim", "upper"]
+    },
+    {
+      "target": "hs_code",
+      "sources": ["商品编号", "HS编码", "hs_code"],
+      "transforms": ["trim"]
+    },
+    {
+      "target": "qty",
+      "sources": ["数量", "成交数量", "qty"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "amount",
+      "sources": ["成交总价", "货值", "amount"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "currency",
+      "sources": ["币制", "币种"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "occurred_at",
+      "sources": ["申报日期", "出口日期"],
+      "transforms": ["normalize"]
+    },
+    {
+      "target": "port_code",
+      "sources": ["口岸代码", "申报口岸"],
+      "transforms": ["trim"]
+    },
+    {
+      "target": "container_no",
+      "sources": ["集装箱号", "container_no"],
+      "transforms": ["trim", "upper_no_space"]
+    },
+    {
+      "target": "voyage_no",
+      "sources": ["航次号", "航次"],
+      "transforms": ["trim", "upper_no_space"]
+    }
+  ]
+}
