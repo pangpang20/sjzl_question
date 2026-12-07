@@ -146,3 +146,44 @@ def test_flush_compares_aware_and_naive_watermarks(tmp_path):
     assert retained is not None
     assert retained.replace(tzinfo=None) == datetime(2024, 3, 2, 8, 0)
     assert store.state("customs_declaration")["keys"] == {"k": "v"}
+
+def test_flush_advances_on_later_instant_even_if_wall_clock_smaller(tmp_path):
+    """水印按绝对瞬时比较：墙钟更小但瞬时更晚，水印必须推进（不得停滞）。"""
+
+    store = IngestStateStore(str(tmp_path / "state.json"))
+    # 先落 +08:00 水印：墙钟 2024-03-01 08:00，瞬时 2024-03-01 00:00Z
+    store.flush(
+        "customs_declaration",
+        watermark=datetime(2024, 3, 1, 8, 0, tzinfo=timezone(timedelta(hours=8))),
+        keys={},
+    )
+    # 再来 +00:00：墙钟 01:00（更小）但瞬时 01:00Z（更晚）→ 必须推进到该瞬时
+    store.flush(
+        "customs_declaration",
+        watermark=datetime(2024, 3, 1, 1, 0, tzinfo=timezone.utc),
+        keys={},
+    )
+    stored = store.watermark("customs_declaration")
+    assert stored is not None
+    assert IngestStateStore._comparable(stored) == datetime(2024, 3, 1, 1, 0)
+
+
+def test_flush_rejects_earlier_instant_even_if_wall_clock_larger(tmp_path):
+    """水印按绝对瞬时比较：墙钟更大但瞬时早 7h，水印不得回退。"""
+
+    store = IngestStateStore(str(tmp_path / "state.json"))
+    # 先落 +00:00 水印：瞬时 2024-03-01 00:00Z
+    store.flush(
+        "customs_declaration",
+        watermark=datetime(2024, 3, 1, 0, 0, tzinfo=timezone.utc),
+        keys={},
+    )
+    # +08:00 墙钟 01:00（更大），但瞬时 2024-02-29 17:00Z（早 7h）→ 不得回退
+    store.flush(
+        "customs_declaration",
+        watermark=datetime(2024, 3, 1, 1, 0, tzinfo=timezone(timedelta(hours=8))),
+        keys={},
+    )
+    stored = store.watermark("customs_declaration")
+    assert stored is not None
+    assert IngestStateStore._comparable(stored) == datetime(2024, 3, 1, 0, 0)

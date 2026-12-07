@@ -11,7 +11,7 @@ import os
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ..common.errors import FieldError, RowError
 from ..common.fields import FIELD_INDEX
@@ -152,8 +152,15 @@ class IngestStateStore:
 
     @staticmethod
     def _comparable(value: datetime) -> datetime:
-        """把水印归一化到可比较的形式：带 tz 与不带 tz 的 datetime 不能直接比较（TypeError）。"""
-        return value.replace(tzinfo=None) if value.tzinfo is not None else value
+        """把水印归一化为 UTC 瞬时，按绝对时刻而非墙钟比较。
+
+        带 tz 的水印必须先换算到同一时区再比较：直接剥掉 tz 会按墙钟比较，导致
+        「墙钟更大但瞬时更早」被误判为推进（水印回退若干小时），以及「墙钟更小但
+        瞬时更晚」被误判为不推进（水印停滞）。naive 水印统一约定为 UTC。
+        """
+        if value.tzinfo is None:
+            return value
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 class IngestService:
@@ -251,7 +258,7 @@ class IngestService:
             # 增量过滤与水印比较
             watermark_value = self._watermark_value(record, config)
             if not bypass_watermark and request.mode == INCREMENTAL and since is not None and watermark_value is not None:
-                if watermark_value < since:
+                if IngestStateStore._comparable(watermark_value) < IngestStateStore._comparable(since):
                     result.skipped_before_watermark_rows += 1
                     continue
 
@@ -270,7 +277,9 @@ class IngestService:
             result.records.append(record)
             result.accepted_rows += 1
             if watermark_value is not None:
-                if result.watermark_out is None or watermark_value > result.watermark_out:
+                if result.watermark_out is None or IngestStateStore._comparable(
+                    watermark_value
+                ) > IngestStateStore._comparable(result.watermark_out):
                     result.watermark_out = watermark_value
 
         result.unmapped_columns = sorted(unmapped)
@@ -347,7 +356,9 @@ class IngestService:
             retried.accepted_rows += 1
             watermark_value = self._watermark_value(record, config)
             if watermark_value is not None and (
-                retried.watermark_out is None or watermark_value > retried.watermark_out
+                retried.watermark_out is None
+                or IngestStateStore._comparable(watermark_value)
+                > IngestStateStore._comparable(retried.watermark_out)
             ):
                 retried.watermark_out = watermark_value
 
