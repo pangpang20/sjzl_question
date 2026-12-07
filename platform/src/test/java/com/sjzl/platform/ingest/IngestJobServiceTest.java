@@ -1,0 +1,181 @@
+package com.sjzl.platform.ingest;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sjzl.platform.audit.AuditService;
+import com.sjzl.platform.client.AlgoClient;
+import com.sjzl.platform.client.AlgoUnavailableException;
+import com.sjzl.platform.ingest.dto.IngestJobView;
+import com.sjzl.platform.ingest.dto.IngestRunRequest;
+import com.sjzl.platform.ingest.entity.IngestJob;
+import com.sjzl.platform.ingest.mapper.IngestJobMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.support.TransactionOperations;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class IngestJobServiceTest {
+
+    private AlgoClient algoClient;
+    private IngestJobMapper jobMapper;
+    private AuditService auditService;
+    private IngestJobService service;
+
+    @BeforeEach
+    void setUp() {
+        algoClient = mock(AlgoClient.class);
+        jobMapper = mock(IngestJobMapper.class);
+        auditService = mock(AuditService.class);
+        service = new IngestJobService(
+                algoClient, jobMapper, auditService, new ObjectMapper(), TransactionOperations.withoutTransaction());
+    }
+
+    private static IngestRunRequest request(String path) {
+        return new IngestRunRequest("customs_declaration", "full", path, null, null, null, null, null, null, false, null);
+    }
+
+    private static IngestRunRequest forSource(String sourceSys) {
+        return new IngestRunRequest(sourceSys, "full", "/data/customs.csv", null, null, null, null, null, null, false, null);
+    }
+
+    @Test
+    void runPersistsJobCountsAndAuditTrail() {
+        when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "ingest-abc",
+                "source_sys", "customs_declaration",
+                "mode", "full",
+                "total_rows", 3,
+                "accepted_rows", 2,
+                "rejected_rows", 1,
+                "blocked", false,
+                "mapping_version", "1",
+                "mapping_signature", "sig-1",
+                "errors", List.of(Map.of("row_no", 2, "line_no", 3, "errors", List.of(Map.of("field", "uscc")))))));
+
+        IngestJobView view = service.run(request("/data/customs.csv"), "alice");
+
+        assertThat(view.status()).isEqualTo("PARTIAL");
+        assertThat(view.acceptedRows()).isEqualTo(2);
+        assertThat(view.rejectedRows()).isEqualTo(1);
+        assertThat(view.errors()).hasSize(1);
+        assertThat(view.errors().get(0).get("line_no")).isEqualTo(3);
+        assertThat(view.jobRef()).isEqualTo("ingest-abc");
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(jobMapper).insert(captor.capture());
+        assertThat(captor.getValue().getMappingSignature()).isEqualTo("sig-1");
+        assertThat(captor.getValue().getSourceRef()).isEqualTo("/data/customs.csv");
+
+        verify(auditService).record(eq("INGEST_RUN"), eq("alice"), anyString(), any(), any());
+    }
+
+    @Test
+    void runRejectsUnsupportedSourceBeforeCallingAlgo() {
+        assertThatThrownBy(() -> service.run(forSource("unknown_sys"), "alice"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("不支持的数据源");
+    }
+
+    @Test
+    void runRecordsFailedJobAndRethrowsWhenAlgoUnavailable() {
+        when(algoClient.ingest(any())).thenThrow(new AlgoUnavailableException("ingest", "connection refused"));
+
+        assertThatThrownBy(() -> service.run(request("/data/customs.csv"), "alice"))
+                .isInstanceOf(AlgoUnavailableException.class);
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(jobMapper).insert(captor.capture());
+        assertThat(captor.getValue().getStatus()).isEqualTo("FAILED");
+        assertThat(captor.getValue().getBlockReason()).contains("connection refused");
+        verify(auditService).record(eq("INGEST_RUN_FAILED"), eq("system"), anyString(), any(), any());
+    }
+
+    @Test
+    void blockedBatchIsMarkedBlocked() {
+        when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "ingest-blocked",
+                "total_rows", 0,
+                "accepted_rows", 0,
+                "rejected_rows", 0,
+                "blocked", true,
+                "block_reason", "读取失败(第 2 行): 列数不一致")));
+
+        IngestJobView view = service.run(request("/data/customs.csv"), "alice");
+
+        assertThat(view.status()).isEqualTo("BLOCKED");
+        assertThat(view.blockReason()).contains("第 2 行");
+    }
+
+    @Test
+    void retrySendsFailedPhysicalLinesToAlgo() {
+        IngestJob previous = new IngestJob();
+        previous.setId(7L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("full");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setMappingVersion("1");
+        previous.setErrorsJson("[{\"row_no\":2,\"line_no\":3},{\"row_no\":5,\"line_no\":6}]");
+        when(jobMapper.selectById(7L)).thenReturn(previous);
+
+        ArgumentCaptor<Map<String, Object>> bodyCaptor = ArgumentCaptor.forClass(Map.class);
+        when(algoClient.retry(bodyCaptor.capture())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-xyz",
+                "total_rows", 2,
+                "accepted_rows", 2,
+                "rejected_rows", 0,
+                "blocked", false,
+                "mapping_version", "1")));
+
+        IngestJobView view = service.retry(7L, null, "alice");
+
+        assertThat(bodyCaptor.getValue().get("line_nos")).isEqualTo(List.of(3, 6));
+        assertThat(bodyCaptor.getValue().get("path")).isEqualTo("/data/customs.csv");
+        assertThat(view.status()).isEqualTo("SUCCEEDED");
+        verify(auditService).record(eq("INGEST_RETRY"), eq("alice"), anyString(), any(), any());
+    }
+
+    @Test
+    void retryWithoutFailedRowsIsRejected() {
+        IngestJob previous = new IngestJob();
+        previous.setId(8L);
+        previous.setSourceSys("customs_declaration");
+        previous.setErrorsJson("[]");
+        when(jobMapper.selectById(8L)).thenReturn(previous);
+
+        assertThatThrownBy(() -> service.retry(8L, null, "alice"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("没有可重试的失败行");
+    }
+
+    @Test
+    void retryOfInlineSourceRequiresContentResupply() {
+        IngestJob previous = new IngestJob();
+        previous.setId(9L);
+        previous.setSourceSys("customs_declaration");
+        previous.setSourceRef(IngestJobService.INLINE_SOURCE);
+        previous.setErrorsJson("[{\"line_no\":3}]");
+        when(jobMapper.selectById(9L)).thenReturn(previous);
+
+        assertThatThrownBy(() -> service.retry(9L, null, "alice"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("内联内容");
+    }
+
+    @Test
+    void missingJobRaisesNotFound() {
+        when(jobMapper.selectById(404L)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.get(404L)).hasMessageContaining("导入任务不存在");
+    }
+}

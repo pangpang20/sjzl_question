@@ -1,0 +1,22 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:sjzl;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  flyway:
+    enabled: false
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema-h2.sql
+
+sjzl:
+  algo:
+    base-url: http://localhost:1
+    connect-timeout-ms: 500
+    read-timeout-ms: 1000
+
+logging:
+  level:
+    com.sjzl.platform: INFO
