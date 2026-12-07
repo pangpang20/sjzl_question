@@ -60,6 +60,35 @@ def test_ingest_retry_requires_line_numbers(client):
     assert response.status_code == 422
 
 
+def test_ingest_retry_rejects_row_when_digest_mismatch(client):
+    """重试请求可带原始失败行的 raw_digest；行内容已变更时必须拒绝而不是导入。"""
+
+    original = client.post(
+        "/api/v1/ingest/run",
+        json={"source_sys": "customs_declaration", "content": CUSTOMS_CSV},
+    ).json()["result"]
+    digest = original["failed_line_digests"]["3"]
+
+    changed = CUSTOMS_CSV.replace(
+        "CUS2024002,12345", "CUS9999999,91310000MA1K35Q123"
+    ).replace("2024-03-02", "2024-03-09")
+    response = client.post(
+        "/api/v1/ingest/retry",
+        json={
+            "source_sys": "customs_declaration",
+            "content": changed,
+            "line_nos": [3],
+            "expected_digests": {"3": digest},
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["accepted_rows"] == 0
+    assert result["rejected_rows"] == 1
+    assert result["errors"][0]["errors"][0]["code"] == "RETRY_SOURCE_CHANGED"
+
+
 def test_standardize_endpoint_returns_report(client):
     response = client.post(
         "/api/v1/pipeline/standardize",
