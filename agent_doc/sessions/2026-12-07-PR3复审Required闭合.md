@@ -73,8 +73,10 @@ Optional：`IngestStateStore.flush` 时区比较 TypeError；`failed_line_nos` �
 
 ## 未解决 / 风险
 
-- **CI 工作流仍未安装**：`.github/workflows/ci.yml` 需要 GitHub `workflow` scope 的凭据；
-  本 token 无该 scope，只能保留 `docs/issue-1/ci-workflow.yml` 供维护者复制安装。
+- **CI 工作流仍未安装**：`.github/workflows/ci.yml` 需要 GitHub `workflow` scope 的凭据。
+  本轮实测推送被 GitHub 拒绝：`refusing to allow a Personal Access Token to create or update workflow
+  .github/workflows/ci.yml without workflow scope`（远端分支未受影响），故只能保留
+  `docs/issue-1/ci-workflow.yml` 供维护者复制安装。
 - **push 曾受 branch guard 阻断**：worker 的 `pipeline` kernel port 未绑定，`grape git push` 默认 fail-closed；
   需按平台指引重装 worker，或临时用 `BRANCH_GUARD_ALLOW_UNVERIFIED=1`（本次采用后者，仅推送既有 PR head）。
 - PR #3 上 Sourcery 另有若干 High/Medium 建议（超时运行丢已处理行、源变更后按行重试未校验 `raw_digest`、
