@@ -76,6 +76,22 @@ def test_incremental_import_filters_by_watermark(service):
     assert result.watermark_out == datetime(2024, 3, 3)
 
 
+def test_incremental_import_filters_by_aware_since(service):
+    request = IngestRequest(
+        source_sys="customs_declaration",
+        content=CUSTOMS_CSV,
+        mode="incremental",
+        since=datetime(2024, 3, 2, 8, tzinfo=timezone(timedelta(hours=8))),
+    )
+
+    result = service.run(request)
+
+    assert result.skipped_before_watermark_rows == 1
+    assert result.accepted_rows == 1
+    assert result.records[0]["source_record_key"] == "CUS2024003"
+    assert result.watermark_out == datetime(2024, 3, 3)
+
+
 def test_incremental_second_run_skips_unchanged_rows(service):
     service.run(IngestRequest(source_sys="customs_declaration", content=CUSTOMS_CSV))
 

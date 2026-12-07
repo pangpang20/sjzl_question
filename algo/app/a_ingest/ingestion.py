@@ -196,7 +196,10 @@ class IngestService:
         limit = request.max_error_samples if request.max_error_samples is not None else self.max_error_samples
 
         state = self.state_store.state(request.source_sys)
-        since = request.since or self.state_store.watermark(request.source_sys)
+        # since 可能来自 HTTP 参数（ISO-8601 允许 +08:00 偏移 → aware），而记录水位为 naive；
+        # 在解析处一次性归一到 UTC naive，避免过滤分支比较时抛 TypeError（键版本比较另行处理）。
+        raw_since = request.since or self.state_store.watermark(request.source_sys)
+        since = _naive(raw_since) if raw_since is not None else None
         known_keys: dict[str, str] = dict(state.get("keys") or {})
         new_keys: dict[str, str] = {}
         unmapped: set[str] = set()
