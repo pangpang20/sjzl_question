@@ -8,6 +8,7 @@ spring:
   datasource:
     url: ${SJZL_DB_URL:jdbc:postgresql://localhost:5432/sjzl}
     username: ${SJZL_DB_USER:sjzl}
+    # 本地开发占位口令（与 deploy/.env.example 一致）；生产必须通过 SJZL_DB_PASSWORD 注入真实口令
     password: ${SJZL_DB_PASSWORD:sjzl_dev_password}
     hikari:
       maximum-pool-size: 10
