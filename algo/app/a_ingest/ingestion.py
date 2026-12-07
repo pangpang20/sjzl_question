@@ -11,7 +11,7 @@ import os
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ..common.errors import FieldError, RowError
 from ..common.fields import FIELD_INDEX
@@ -131,10 +131,15 @@ class IngestStateStore:
         entry = self._data.setdefault(source_sys, {"watermark": None, "keys": {}})
         if watermark is not None:
             # 水位只进不退：重试较旧的失败行不得把增量断点回拨，否则后续增量会重放区间数据
+            normalized = _naive(watermark)
             current = self.watermark(source_sys)
-            if current is None or watermark > current:
-                entry["watermark"] = watermark.isoformat()
-        entry["keys"].update(keys)
+            if current is None or normalized > current:
+                entry["watermark"] = normalized.isoformat()
+        # 键版本同样只进不退：较旧的重试不得覆盖较新的存储版本，否则新行会被判为已变更反复处理
+        for key, version in keys.items():
+            existing = entry["keys"].get(key)
+            if existing is None or _version_newer(version, existing):
+                entry["keys"][key] = version
         if self.path:
             with open(self.path, "w", encoding="utf-8") as handle:
                 json.dump(self._data, handle, ensure_ascii=False, indent=2)
@@ -144,7 +149,7 @@ class IngestStateStore:
         if not raw:
             return None
         try:
-            return datetime.fromisoformat(raw)
+            return _naive(datetime.fromisoformat(raw))
         except ValueError:
             return None
 
@@ -244,7 +249,9 @@ class IngestService:
                     continue
 
             key = self._natural_key(record, config)
-            if request.mode == INCREMENTAL and key in known_keys:
+            # 显式选中的重试行必须真正重跑：重试的前提就是该行上轮未成功，
+            # 因此即使其自然键+版本已存，也不得再按"未变更"静默跳过
+            if request.mode == INCREMENTAL and only_line_nos is None and key in known_keys:
                 if known_keys[key] == self._key_version(watermark_value):
                     result.skipped_unchanged_rows += 1
                     continue
@@ -393,3 +400,24 @@ class IngestService:
 
 def _elapsed(started: float) -> int:
     return int((time.perf_counter() - started) * 1000)
+
+
+def _naive(value: datetime) -> datetime:
+    """把水位统一到"无时区"的 UTC 表示，避免带偏移与不带偏移混用比较时抛 TypeError。"""
+
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _version_newer(candidate: str, existing: str) -> bool:
+    """判断候选键版本是否比已存版本更新（空串表示无水位，最早）。"""
+
+    if not existing:
+        return True
+    if not candidate:
+        return False
+    try:
+        return datetime.fromisoformat(candidate) > datetime.fromisoformat(existing)
+    except ValueError:
+        return candidate > existing
