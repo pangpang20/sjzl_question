@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..a_governance.classification import LEVEL_ORDER, ClassificationAudit, Classifier
+from ..a_governance.classification import ClassificationAudit, Classifier
 from ..a_governance.masking import Desensitizer, MaskingReport
 from ..a_governance.quality import QualityChecker, QualityReport, QualityThresholds
 from ..a_ingest.ingestion import IngestRequest, IngestResult, IngestService
@@ -117,11 +117,9 @@ class StandardizeService:
             release_records.append(masked)
             # 明文通道自检：只对「脱敏后仍要求 keep」的超等级字段告警。
             # 正常 mask/hash/tokenize/drop 不告警，规则误配 keep 才告警，避免告警疲劳。
+            # 超等级判定由 masking 的 forced 标记给出（is_over_plaintext_level 的唯一实现），此处不重复实现规则
             for item in applied:
-                if (
-                    LEVEL_ORDER[item.level] > LEVEL_ORDER[self.plaintext_max_level]
-                    and item.requested_action == "keep"
-                ):
+                if item.forced:
                     plaintext_leaks.add(
                         f"{item.field}({item.level})"
                     )

@@ -20,6 +20,16 @@ class MaskingError(ValueError):
     """脱敏失败。"""
 
 
+def is_over_plaintext_level(level: str, plaintext_max_level: str) -> bool:
+    """字段分级是否高于明文通道许可等级。
+
+    超等级判定只在这里实现一次：``Desensitizer`` 与 pipeline 的明文通道自检都消费本函数，
+    避免两处规则各自演进后漂移。
+    """
+
+    return LEVEL_ORDER[level] > LEVEL_ORDER[plaintext_max_level]
+
+
 def _to_text(value) -> str:
     if value is None:
         return ""
@@ -121,7 +131,7 @@ class Desensitizer:
         return masked, applied
 
     def _effective_action(self, decision: ClassificationDecision) -> tuple[str, bool]:
-        over_level = LEVEL_ORDER[decision.level] > LEVEL_ORDER[self.plaintext_max_level]
+        over_level = is_over_plaintext_level(decision.level, self.plaintext_max_level)
         if over_level and decision.action == "keep":
             return "mask", True
         return decision.action, False
