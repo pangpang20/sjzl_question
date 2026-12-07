@@ -424,5 +424,6 @@ def _version_newer(candidate: str, existing: str) -> bool:
     try:
         # 带偏移与不带偏移的键版本必须归一到同一时区语义再比较，否则抛 TypeError
         return _naive(datetime.fromisoformat(candidate)) > _naive(datetime.fromisoformat(existing))
-    except ValueError:
+    except (ValueError, TypeError):
+        # 非法/非字符串版本退化为字典序比较，保证不因解析异常中断导入
         return candidate > existing

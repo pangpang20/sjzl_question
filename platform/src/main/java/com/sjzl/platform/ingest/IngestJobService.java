@@ -257,13 +257,13 @@ public class IngestJobService {
         int total = job.getTotalRows() == null ? 0 : job.getTotalRows();
         int skippedUnchanged = number(result.get("skipped_unchanged_rows"));
         int skippedBeforeWatermark = number(result.get("skipped_before_watermark_rows"));
-        int skippedNotRetried = number(result.get("skipped_not_retried_rows"));
         if (rejected > 0) {
             return "PARTIAL";
         }
         if (requestedRetryLines != null) {
-            // 重试必须覆盖全部请求行：算法层跳过了未命中行，或整体覆盖数不足，均属未完成
-            if (skippedNotRetried > 0 || accepted + rejected < requestedRetryLines) {
+            // 重试必须覆盖全部请求行：接收+拒绝少于请求行数说明有行未被处理，属未完成。
+            // skipped_not_retried_rows 统计源文件中未被选中重试的其他行，成功重试也必然 > 0，不能据此判失败。
+            if (accepted + rejected < requestedRetryLines) {
                 return "PARTIAL";
             }
             return "SUCCEEDED";
