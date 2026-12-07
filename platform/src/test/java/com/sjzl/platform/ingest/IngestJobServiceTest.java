@@ -267,6 +267,28 @@ class IngestJobServiceTest {
     }
 
     @Test
+    void successfulRetryCoveringAllRequestedLinesIsSucceededDespiteSkippedOthers() {
+        IngestJob previous = new IngestJob();
+        previous.setId(24L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("full");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"line_no\":3}]");
+        when(jobMapper.selectById(24L)).thenReturn(previous);
+        when(algoClient.retry(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-ok",
+                "total_rows", 1,
+                "accepted_rows", 1,
+                "rejected_rows", 0,
+                "skipped_not_retried_rows", 2,
+                "blocked", false)));
+
+        IngestJobView view = service.retry(24L, null, "alice");
+
+        assertThat(view.status()).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
     void legacyJobWithTruncatedErrorSamplesRefusesSilentPartialRetry() {
         IngestJob previous = new IngestJob();
         previous.setId(23L);
