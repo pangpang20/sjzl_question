@@ -118,6 +118,40 @@ def test_mapping_validation_endpoint_reports_problems(client):
     assert invalid["problems"]
 
 
+def test_ingest_run_accepts_offset_watermark_with_naive_since(client):
+    header = CUSTOMS_CSV.splitlines()[0]
+    row = (
+        "CUS2024101,91310000MA1K35Q123,深圳市远航进出口有限公司,8471300000,100,125000.50,USD,"
+        "2024-03-05T08:00:00+08:00,CSLU1234567,V.2403,C39"
+    )
+    incremental = client.post(
+        "/api/v1/ingest/run",
+        json={
+            "source_sys": "customs_declaration",
+            "content": header + "\n" + row + "\n",
+            "mode": "incremental",
+            "since": "2024-03-01",
+        },
+    )
+    assert incremental.status_code == 200
+    assert incremental.json()["result"]["watermark_out"] == "2024-03-05T00:00:00"
+
+    mixed = client.post(
+        "/api/v1/ingest/run",
+        json={
+            "source_sys": "customs_declaration",
+            "content": header
+            + "\n"
+            + "CUS2024102,91310000MA1K35Q123,深圳市远航进出口有限公司,8471300000,100,125000.50,USD,"
+            + "2024-03-01,CSLU1234567,V.2403,C39\n"
+            + row
+            + "\n",
+        },
+    )
+    assert mixed.status_code == 200
+    assert mixed.json()["result"]["accepted_rows"] == 2
+
+
 def test_classify_ruleset_and_audit_endpoints(client):
     ruleset = client.get("/api/v1/classify/ruleset").json()
     audit = client.post("/api/v1/classify/audit").json()

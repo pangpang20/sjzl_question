@@ -149,6 +149,53 @@ def test_invalid_mode_is_rejected(service):
         service.run(IngestRequest(source_sys="customs_declaration", content=CUSTOMS_CSV, mode="delta"))
 
 
+OFFSET_ROW_HEADER = CUSTOMS_CSV.splitlines()[0]
+
+
+def test_incremental_offset_record_compares_with_naive_since(service):
+    """记录日期带 +08:00、请求 since 无偏移时，增量过滤不应抛 TypeError。"""
+
+    content = (
+        OFFSET_ROW_HEADER
+        + "\n"
+        + "CUS2024101,91310000MA1K35Q123,深圳市远航进出口有限公司,8471300000,100,125000.50,USD,"
+        + "2024-03-05T08:00:00+08:00,CSLU1234567,V.2403,C39\n"
+    )
+    request = IngestRequest(
+        source_sys="customs_declaration",
+        content=content,
+        mode="incremental",
+        since=datetime(2024, 3, 1),
+    )
+
+    result = service.run(request)
+
+    assert result.accepted_rows == 1
+    assert result.skipped_before_watermark_rows == 0
+    # +08:00 的 08:00 归一到 UTC 后为 2024-03-05 00:00（naive），水位不得保留偏移
+    assert result.watermark_out == datetime(2024, 3, 5)
+    assert result.watermark_out.tzinfo is None
+
+
+def test_mixed_offset_watermarks_in_single_file(service):
+    """单文件内混用无偏移与 +08:00 日期时，水位比较不应抛 TypeError。"""
+
+    content = (
+        OFFSET_ROW_HEADER
+        + "\n"
+        + "CUS2024102,91310000MA1K35Q123,深圳市远航进出口有限公司,8471300000,100,125000.50,USD,"
+        + "2024-03-01,CSLU1234567,V.2403,C39\n"
+        + "CUS2024103,91440300MA5FT3XK2B,东莞市宏图贸易有限公司,8528720000,20,88000,CNY,"
+        + "2024-03-08T08:00:00+08:00,CSLU1234568,V.2404,C39\n"
+    )
+
+    result = service.run(IngestRequest(source_sys="customs_declaration", content=content))
+
+    assert result.accepted_rows == 2
+    assert result.watermark_out == datetime(2024, 3, 8)
+    assert result.watermark_out.tzinfo is None
+
+
 def test_state_store_persists_watermark(tmp_path):
     store_path = str(tmp_path / "state.json")
     registry = MappingRegistry(str(CONFIG_DIR))
