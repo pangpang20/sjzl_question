@@ -41,6 +41,7 @@ public record IngestJobView(
         Boolean blocked,
         String blockReason,
         List<Map<String, Object>> errors,
+        Boolean errorsTruncated,
         LocalDateTime createdAt,
         LocalDateTime finishedAt) {
 }

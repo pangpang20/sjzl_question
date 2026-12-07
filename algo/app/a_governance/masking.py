@@ -158,6 +158,24 @@ class MaskingReport:
         }
 
 
+def find_plaintext_rule_leaks(
+    applied: list[MaskingApplied],
+    plaintext_max_level: str = "L2",
+) -> list[str]:
+    """检测「规则要求 keep 但字段等级高于明文许可等级」的配置缺陷。
+
+    正常脱敏（mask/hash/tokenize/drop）不产生告警；仅当规则误配 `keep` 命中，
+    使闸门能区分「真实规则泄漏」与「正常脱敏后的值」，避免告警疲劳。
+    """
+
+    max_order = LEVEL_ORDER[plaintext_max_level]
+    return [
+        item.field
+        for item in applied
+        if item.requested_action == "keep" and LEVEL_ORDER[item.level] > max_order
+    ]
+
+
 def build_plaintext_projection(
     record: dict,
     classifier: Classifier,

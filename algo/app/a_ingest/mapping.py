@@ -320,7 +320,7 @@ class MappingConfig:
                 errors.append(
                     FieldError(
                         code="TRANSFORM_FAILED",
-                        message=f"变换失败: {err}",
+                        message="变换失败",
                         field=rule.target,
                         source_field=source_used,
                     )

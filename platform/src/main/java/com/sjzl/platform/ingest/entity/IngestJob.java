@@ -48,6 +48,15 @@ public class IngestJob {
     /** 错误定位清单 JSON（行号/字段/错误码/摘要，不含字段值）。 */
     private String errorsJson;
 
+    /** 错误清单是否因采样上限被截断（true 表示失败行数多于 errorsJson）。 */
+    private Boolean errorsTruncated;
+
+    /** 全部失败行物理行号 JSON（不受采样上限截断，供按行重试覆盖全量失败行）。 */
+    private String failedLineNosJson;
+
+    /** 全部失败行的内容指纹 JSON（`line_no -> raw_digest`），重试时校验源行未被改写。 */
+    private String failedLineDigestsJson;
+
     /** 源引用：文件路径或 &lt;inline&gt;（不保存内联内容，避免明文落库）。 */
     private String sourceRef;
 

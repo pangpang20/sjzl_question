@@ -32,13 +32,13 @@
 | 算法层 `/health` | `GET /health`、`/ready` | `test_health.py` + 实机 curl |
 | 增量/全量导入 | `IngestService.run`（mode=full/incremental + 水印状态库） | `test_ingestion.py` 5 项 |
 | 字段映射可配置 | `MappingConfig` + `config/mapping.*.json` + 平台层版本化保存 | `test_mapping.py`、映射校验/保存集成测试 |
-| 错误行可定位、可重试 | `RowError`（row_no/line_no/field/code）+ `retry_lines` | `test_ingestion.py`、`POST /ingest/jobs/{id}/retry` 集成测试 |
+| 错误行可定位、可重试 | `RowError`（row_no/line_no/field/code/raw_digest）+ `retry_lines`（幂等 + 源行指纹校验） | `test_ingestion.py`、`test_retry_consistency.py`、`POST /ingest/jobs/{id}/retry` 集成测试 |
 | 分类分级可配置可审计 | `classification_rules.json`（版本 + 签名）+ `ClassificationAudit` | `test_classification.py`、`GET /classify/ruleset` |
 | 敏感字段脱敏/加密出域 | `Desensitizer`（mask/hash/tokenize/drop，安全默认强制降级） | `test_masking.py` |
 | 未授权字段不得进入明文通道 | `build_plaintext_projection` / `assert_pprl_input` | `test_masking.py`、`POST /plaintext/projection` |
 | 质量报告含逐字段空值率与异常样例 | `QualityChecker`（字段级 null_rate/format_error_rate + 脱敏样例） | `test_quality.py` |
 | 不达标可阻断对齐 | `QualityReport.blocking` + 流水线闸门清空 `records` | `test_pipeline.py`、`test_quality.py` |
-| 每功能配测试并单独提交 | 9 个提交，测试与实现分离 | `git log` |
+| 每功能配测试并单独提交 | 测试与实现分离的原子提交 | `git log` |
 | 会话总结 | `agent_doc/sessions/2026-12-07-S1三端骨架与模块A.md` | — |
 
 ## 4. 范围内的设计约束

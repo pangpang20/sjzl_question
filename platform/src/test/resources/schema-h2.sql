@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS ingest_job (
     blocked           BOOLEAN      DEFAULT FALSE,
     block_reason      VARCHAR(512),
     errors_json       TEXT,
+    errors_truncated  BOOLEAN      DEFAULT FALSE,
+    failed_line_nos_json TEXT,
+    failed_line_digests_json TEXT,
     source_ref        VARCHAR(512),
     created_at        TIMESTAMP    NOT NULL,
     finished_at       TIMESTAMP

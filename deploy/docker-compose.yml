@@ -9,7 +9,8 @@ services:
       POSTGRES_PASSWORD: ${SJZL_DB_PASSWORD:-sjzl_dev_password}
       TZ: Asia/Shanghai
     ports:
-      - "${SJZL_DB_PORT:-5432}:5432"
+      # 仅绑定回环，避免开发库以弱口令暴露到所有网卡；生产部署请通过环境变量注入强口令
+      - "127.0.0.1:${SJZL_DB_PORT:-5432}:5432"
     volumes:
       - sjzl-pgdata:/var/lib/postgresql/data
     healthcheck:

@@ -47,7 +47,9 @@ def retry_ingest(payload: RetryRequest, container: ServiceContainer = Depends(ge
 
     request = payload.to_ingest_request()
     try:
-        result = container.ingestor.retry_lines(request, payload.line_nos)
+        result = container.ingestor.retry_lines(
+            request, payload.line_nos, payload.expected_digests
+        )
     except (IngestError, ReaderError, MappingConfigError, OSError) as exc:
         return IngestResultResponse(
             result={"blocked": True, "block_reason": str(exc), "errors": [], "records": []}
