@@ -313,4 +313,49 @@ class IngestJobServiceTest {
         assertThat(view.status()).isEqualTo("FAILED");
         assertThat(view.blockReason()).contains("重试未命中任何请求的失败行");
     }
+
+    @Test
+    void retryThatOnlyHitsSomeRequestedLinesIsPartial() {
+        IngestJob previous = new IngestJob();
+        previous.setId(13L);
+        previous.setSourceSys("customs_declaration");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"line_no\":3},{\"line_no\":6},{\"line_no\":9}]");
+        when(jobMapper.selectById(13L)).thenReturn(previous);
+        // 源文件已变更：请求 3 行，实际只命中 1 行，其余失败行被静默丢弃 → 必须报 PARTIAL
+        when(algoClient.retry(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-partial",
+                "total_rows", 1,
+                "accepted_rows", 1,
+                "rejected_rows", 0,
+                "blocked", false)));
+
+        IngestJobView view = service.retry(13L, null, "alice");
+
+        assertThat(view.status()).isEqualTo("PARTIAL");
+        assertThat(view.blockReason()).contains("重试仅成功处理");
+        assertThat(view.blockReason()).contains("1/3");
+    }
+
+    @Test
+    void retryThatAcceptsFewerThanRequestedLinesIsPartial() {
+        IngestJob previous = new IngestJob();
+        previous.setId(14L);
+        previous.setSourceSys("customs_declaration");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"line_no\":3},{\"line_no\":6},{\"line_no\":9}]");
+        when(jobMapper.selectById(14L)).thenReturn(previous);
+        // 请求 3 行，total 虽为 3 但仅接受 2 行，且无 rejected 记账 → 静默丢弃 1 行，必须 PARTIAL
+        when(algoClient.retry(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-partial-accepted",
+                "total_rows", 3,
+                "accepted_rows", 2,
+                "rejected_rows", 0,
+                "blocked", false)));
+
+        IngestJobView view = service.retry(14L, null, "alice");
+
+        assertThat(view.status()).isEqualTo("PARTIAL");
+        assertThat(view.blockReason()).contains("重试仅成功处理");
+    }
 }
