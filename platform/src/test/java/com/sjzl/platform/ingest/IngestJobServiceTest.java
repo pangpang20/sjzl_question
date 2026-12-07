@@ -178,4 +178,71 @@ class IngestJobServiceTest {
 
         assertThatThrownBy(() -> service.get(404L)).hasMessageContaining("导入任务不存在");
     }
+
+    @Test
+    void runScrubsPlaintextFromErrorsAndPersistsAllFailedLines() {
+        when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "ingest-pii",
+                "source_sys", "customs_declaration",
+                "total_rows", 5,
+                "accepted_rows", 2,
+                "rejected_rows", 3,
+                "blocked", false,
+                "errors_truncated", true,
+                "failed_line_nos", List.of(3, 6, 9),
+                "errors", List.of(Map.of(
+                        "source_sys", "customs_declaration",
+                        "row_no", 2,
+                        "line_no", 3,
+                        "raw_digest", "digest-1",
+                        "errors", List.of(Map.of(
+                                "code", "USCC_INVALID",
+                                "field", "uscc",
+                                "message", "统一社会信用代码非法: 12345")))))));
+
+        service.run(request("/data/customs.csv"), "alice");
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(jobMapper).insert(captor.capture());
+        IngestJob job = captor.getValue();
+        // 业务明文「12345」及原始 message 不得落入 errors_json
+        assertThat(job.getErrorsJson()).doesNotContain("12345").doesNotContain("message");
+        assertThat(job.getErrorsJson()).contains("USCC_INVALID").contains("digest-1");
+        // 超过采样上限的失败行号仍完整保留，供按行重试
+        assertThat(job.getFailedLineNosJson()).isEqualTo("[3,6,9]");
+        assertThat(job.getErrorsTruncated()).isTrue();
+    }
+
+    @Test
+    void retryFailureIsPersistedAndAudited() {
+        IngestJob previous = new IngestJob();
+        previous.setId(11L);
+        previous.setSourceSys("customs_declaration");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"line_no\":3}]");
+        when(jobMapper.selectById(11L)).thenReturn(previous);
+        when(algoClient.retry(any())).thenThrow(new AlgoUnavailableException("retry", "connection refused"));
+
+        assertThatThrownBy(() -> service.retry(11L, null, "alice"))
+                .isInstanceOf(AlgoUnavailableException.class);
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(jobMapper).insert(captor.capture());
+        assertThat(captor.getValue().getStatus()).isEqualTo("FAILED");
+        verify(auditService).record(eq("INGEST_RETRY_FAILED"), eq("system"), anyString(), any(), any());
+    }
+
+    @Test
+    void zeroAcceptedZeroRejectedIsNotReportedSuccess() {
+        when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "ingest-noop",
+                "total_rows", 1,
+                "accepted_rows", 0,
+                "rejected_rows", 0,
+                "blocked", false)));
+
+        IngestJobView view = service.run(request("/data/customs.csv"), "alice");
+
+        assertThat(view.status()).isEqualTo("PARTIAL");
+    }
 }
