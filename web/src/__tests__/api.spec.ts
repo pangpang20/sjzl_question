@@ -59,4 +59,23 @@ describe('平台层 API 客户端', () => {
     expect(init.method).toBe('POST')
     expect(JSON.parse(String(init.body))).toMatchObject({ source_sys: 'customs_declaration' })
   })
+
+  it('导入任务暴露 errors_truncated，调用方可区分完整错误与采样', async () => {
+    const fetcher = vi.fn().mockResolvedValue(
+      jsonResponse({
+        id: 2,
+        job_ref: 'ingest-2',
+        source_sys: 'customs_declaration',
+        mode: 'full',
+        status: 'PARTIAL',
+        errors: [],
+        errors_truncated: true
+      })
+    )
+    const api = createApi('', fetcher as unknown as typeof fetch)
+
+    const job = await api.getJob(2)
+
+    expect(job.errors_truncated).toBe(true)
+  })
 })
