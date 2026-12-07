@@ -117,6 +117,11 @@ public class IngestJobService {
 
         Map<String, Object> body = toBody(source);
         body.put("line_nos", lineNos);
+        Map<String, String> expectedDigests = failedLineDigests(previous, lineNos);
+        if (!expectedDigests.isEmpty()) {
+            // 原始失败行的内容指纹：算法层据此校验源行未被改写，防止按行号导入无关记录
+            body.put("expected_digests", expectedDigests);
+        }
 
         Map<String, Object> result;
         try {
@@ -204,6 +209,7 @@ public class IngestJobService {
         job.setErrorsJson(sanitizeErrorsJson(result.get("errors")));
         job.setErrorsTruncated(Boolean.TRUE.equals(result.get("errors_truncated")));
         job.setFailedLineNosJson(writeFailedLineNos(result.get("failed_line_nos"), result.get("errors")));
+        job.setFailedLineDigestsJson(writeFailedLineDigests(result.get("failed_line_digests"), result.get("errors")));
         job.setSourceRef(sourceRef);
         String status = resolveStatus(job, result, requestedLines);
         job.setStatus(status);
@@ -240,6 +246,7 @@ public class IngestJobService {
         job.setErrorsJson("[]");
         job.setErrorsTruncated(Boolean.FALSE);
         job.setFailedLineNosJson("[]");
+        job.setFailedLineDigestsJson("{}");
         job.setSourceRef(sourceRefOf(request));
         job.setCreatedAt(LocalDateTime.now());
         job.setFinishedAt(LocalDateTime.now());
@@ -282,16 +289,23 @@ public class IngestJobService {
             if (total <= 0) {
                 return "FAILED";
             }
-            // 部分命中：请求的失败行没有被全部处理（源变更导致部分物理行缺失，或行被静默丢弃），
+            // 部分命中：请求的失败行没有被全部处理（源变更导致部分物理行缺失或摘要不匹配，或行被静默丢弃），
             // 必须报 PARTIAL 留痕，否则其余失败行会被静默遗忘
-            if (total < requestedLines || accepted < requestedLines) {
+            if (total < requestedLines) {
                 return "PARTIAL";
             }
-            return "SUCCEEDED";
+            // 已处理 = 本次接受 + 此前已导入而被幂等跳过（重复/重叠重试的无操作成功，不是失败）
+            int alreadyProcessed = number(result.get("skipped_unchanged_rows"))
+                    + number(result.get("skipped_stale_version_rows"));
+            if (accepted + alreadyProcessed >= requestedLines) {
+                return "SUCCEEDED";
+            }
+            return "PARTIAL";
         }
         if (total > 0 && accepted == 0) {
             int skipped = number(result.get("skipped_unchanged_rows"))
-                    + number(result.get("skipped_before_watermark_rows"));
+                    + number(result.get("skipped_before_watermark_rows"))
+                    + number(result.get("skipped_stale_version_rows"));
             // 全部行都被增量水印/去重正常跳过 = 无操作的成功；否则视为静默丢行
             return skipped >= total ? "SUCCEEDED" : "PARTIAL";
         }
@@ -388,7 +402,7 @@ public class IngestJobService {
     }
 
     /**
-     * 全量失败行号：优先取算法层 ``failed_line_nos``；缺失时从采样错误清单回退。
+     * 全部失败行号：优先取算法层 ``failed_line_nos``；缺失时从采样错误清单回退。
      * 保证超过采样上限的失败行仍可被按行重试覆盖。
      */
     private String writeFailedLineNos(Object full, Object samples) {
@@ -408,6 +422,73 @@ public class IngestJobService {
             }
         }
         return writeJson(lineNos);
+    }
+
+    /**
+     * 全部失败行的内容指纹：优先取算法层 ``failed_line_digests``；缺失时从采样错误清单回退。
+     *
+     * <p>重试时据此校验「同一物理行仍是原始失败行」，源文件被改写则拒绝导入，避免按行号
+     * 导入无关记录并污染增量状态。</p>
+     */
+    private String writeFailedLineDigests(Object full, Object samples) {
+        Map<String, String> digests = new LinkedHashMap<>();
+        if (full instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() instanceof String text && !text.isBlank()) {
+                    digests.put(String.valueOf(entry.getKey()), text);
+                }
+            }
+        }
+        if (digests.isEmpty() && samples instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> row
+                        && row.get("line_no") instanceof Number lineNo
+                        && row.get("raw_digest") instanceof String digest
+                        && !digest.isBlank()) {
+                    digests.put(String.valueOf(lineNo.intValue()), digest);
+                }
+            }
+        }
+        return writeJson(digests);
+    }
+
+    /** 从历史任务中取本次请求行的内容指纹（优先全量字段，缺失时用采样错误清单兜底）。 */
+    private Map<String, String> failedLineDigests(IngestJob job, List<Integer> lineNos) {
+        Map<String, String> stored = parseDigestMap(job.getFailedLineDigestsJson());
+        if (stored.isEmpty()) {
+            for (Map<String, Object> error : readErrors(job.getErrorsJson())) {
+                Object lineNo = error.get("line_no");
+                Object digest = error.get("raw_digest");
+                if (lineNo instanceof Number number && digest instanceof String text && !text.isBlank()) {
+                    stored.put(String.valueOf(number.intValue()), text);
+                }
+            }
+        }
+        Map<String, String> selected = new LinkedHashMap<>();
+        for (Integer lineNo : lineNos) {
+            String digest = stored.get(String.valueOf(lineNo));
+            if (digest != null) {
+                selected.put(String.valueOf(lineNo), digest);
+            }
+        }
+        return selected;
+    }
+
+    private Map<String, String> parseDigestMap(String json) {
+        Map<String, String> digests = new LinkedHashMap<>();
+        if (json == null || json.isBlank()) {
+            return digests;
+        }
+        try {
+            Map<String, String> parsed = objectMapper.readValue(json, new TypeReference<Map<String, String>>() {
+            });
+            if (parsed != null) {
+                digests.putAll(parsed);
+            }
+        } catch (JsonProcessingException exception) {
+            log.warn("失败行摘要清单解析失败，按空处理", exception);
+        }
+        return digests;
     }
 
     /**

@@ -190,6 +190,7 @@ class IngestJobServiceTest {
                 "blocked", false,
                 "errors_truncated", true,
                 "failed_line_nos", List.of(3, 6, 9),
+                "failed_line_digests", Map.of("3", "digest-1", "6", "digest-2", "9", "digest-3"),
                 "errors", List.of(Map.of(
                         "source_sys", "customs_declaration",
                         "row_no", 2,
@@ -210,6 +211,10 @@ class IngestJobServiceTest {
         assertThat(job.getErrorsJson()).contains("USCC_INVALID").contains("digest-1");
         // 超过采样上限的失败行号仍完整保留，供按行重试
         assertThat(job.getFailedLineNosJson()).isEqualTo("[3,6,9]");
+        // 全量失败行指纹落库：供后续重试校验源行未被改写（不受 errors 采样上限影响）
+        assertThat(job.getFailedLineDigestsJson())
+                .contains("\"3\":\"digest-1\"")
+                .contains("\"9\":\"digest-3\"");
         assertThat(job.getErrorsTruncated()).isTrue();
     }
 
@@ -312,6 +317,54 @@ class IngestJobServiceTest {
 
         assertThat(view.status()).isEqualTo("FAILED");
         assertThat(view.blockReason()).contains("重试未命中任何请求的失败行");
+    }
+
+    @Test
+    void retrySendsExpectedDigestsForRequestedFailedLines() {
+        IngestJob previous = new IngestJob();
+        previous.setId(15L);
+        previous.setSourceSys("customs_declaration");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setFailedLineNosJson("[3,6,9]");
+        previous.setFailedLineDigestsJson("{\"3\":\"digest-3\",\"6\":\"digest-6\",\"9\":\"digest-9\"}");
+        when(jobMapper.selectById(15L)).thenReturn(previous);
+
+        ArgumentCaptor<Map<String, Object>> bodyCaptor = ArgumentCaptor.forClass(Map.class);
+        when(algoClient.retry(bodyCaptor.capture())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-digest",
+                "total_rows", 2,
+                "accepted_rows", 2,
+                "rejected_rows", 0,
+                "blocked", false)));
+
+        service.retry(15L, null, "alice");
+
+        // 源行指纹随请求下发：算法层据此拒绝「同一物理行内容已改写」的导入
+        assertThat(bodyCaptor.getValue().get("expected_digests"))
+                .isEqualTo(Map.of("3", "digest-3", "6", "digest-6"));
+    }
+
+    @Test
+    void repeatedRetryOfAlreadyImportedLineIsSuccessNotPartial() {
+        IngestJob previous = new IngestJob();
+        previous.setId(16L);
+        previous.setSourceSys("customs_declaration");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setFailedLineNosJson("[3]");
+        previous.setFailedLineDigestsJson("{\"3\":\"digest-3\"}");
+        when(jobMapper.selectById(16L)).thenReturn(previous);
+        // 该行此前已被一次重试成功导入：本次按幂等跳过，不重复输出记录
+        when(algoClient.retry(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-idempotent",
+                "total_rows", 1,
+                "accepted_rows", 0,
+                "rejected_rows", 0,
+                "skipped_unchanged_rows", 1,
+                "blocked", false)));
+
+        IngestJobView view = service.retry(16L, null, "alice");
+
+        assertThat(view.status()).isEqualTo("SUCCEEDED");
     }
 
     @Test
