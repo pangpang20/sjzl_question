@@ -214,6 +214,30 @@ class IngestJobServiceTest {
     }
 
     @Test
+    void getScrubsPlaintextFromLegacyErrorsJsonOnRead() {
+        // 模拟写时脱敏上线前落库的存量任务：errors_json 仍携带业务明文 message 与字段值
+        IngestJob legacy = new IngestJob();
+        legacy.setId(21L);
+        legacy.setSourceSys("customs_declaration");
+        legacy.setStatus("PARTIAL");
+        legacy.setErrorsJson("""
+                [{"source_sys":"customs_declaration","row_no":2,"line_no":3,"raw_digest":"digest-1",
+                  "errors":[{"code":"USCC_INVALID","field":"uscc","message":"统一社会信用代码非法: 12345"}]}]
+                """);
+        when(jobMapper.selectById(21L)).thenReturn(legacy);
+
+        IngestJobView view = service.get(21L);
+
+        assertThat(view.errors()).hasSize(1);
+        assertThat(view.errors().get(0).get("line_no")).isEqualTo(3);
+        assertThat(view.errors().get(0).get("raw_digest")).isEqualTo("digest-1");
+        String rendered = view.errors().toString();
+        // 存量明文不得经读取路径回显；仅保留错误码/字段/行号/摘要
+        assertThat(rendered).doesNotContain("12345").doesNotContain("message").doesNotContain("统一社会信用代码");
+        assertThat(rendered).contains("USCC_INVALID").contains("uscc");
+    }
+
+    @Test
     void retryFailureIsPersistedAndAudited() {
         IngestJob previous = new IngestJob();
         previous.setId(11L);

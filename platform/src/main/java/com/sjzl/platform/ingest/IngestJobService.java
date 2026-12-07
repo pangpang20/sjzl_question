@@ -329,7 +329,7 @@ public class IngestJobService {
                 job.getRejectedRows(),
                 job.getBlocked(),
                 job.getBlockReason(),
-                readErrors(job.getErrorsJson()),
+                sanitizeErrorsOnRead(job.getErrorsJson()),
                 job.getErrorsTruncated(),
                 job.getCreatedAt(),
                 job.getFinishedAt());
@@ -346,6 +346,18 @@ public class IngestJobService {
             log.warn("错误清单解析失败，按空处理", exception);
             return List.of();
         }
+    }
+
+    /**
+     * 读取时再脱敏（对存量/legacy 记录兜底）：历史任务落库的 {@code errors_json} 可能早于写时脱敏，
+     * 仍携带业务明文字段值。此处按白名单重建后再对外回显，确保即便迁移未回填也不泄露明文。
+     */
+    private List<Map<String, Object>> sanitizeErrorsOnRead(String json) {
+        List<Map<String, Object>> raw = readErrors(json);
+        if (raw.isEmpty()) {
+            return raw;
+        }
+        return readErrors(sanitizeErrorsJson(raw));
     }
 
     private List<Integer> parseIntList(String json) {
