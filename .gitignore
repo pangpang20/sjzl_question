@@ -13,6 +13,12 @@ build/
 .tmp/
 *.tmp
 .tmp-*
+.pytest_cache/
+.mypy_cache/
+npm-debug.log*
+
+# 本地工具链（JDK / Maven / npm 缓存，体积大且与项目无关）
+.toolchain/
 
 # 数据（敏感 / 大文件，不提交）
 data/raw/
@@ -24,9 +30,10 @@ data/raw/
 *.sqlite-wal
 *.parquet
 
-# 密钥与本地配置（严禁提交）
+# 密钥与本地配置（严禁提交；示例文件显式放行）
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 !LICENSE
