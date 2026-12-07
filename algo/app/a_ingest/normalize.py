@@ -49,7 +49,7 @@ def normalize_uscc(value) -> str:
     if not text:
         raise FieldError("USCC_EMPTY", "统一社会信用代码为空")
     if not USCC_RE.match(text):
-        raise FieldError("USCC_INVALID", f"统一社会信用代码非法: {text}")
+        raise FieldError("USCC_INVALID", "统一社会信用代码非法")
     return text
 
 
@@ -98,7 +98,7 @@ def normalize_industry_code(value) -> str:
     if not text:
         raise FieldError("INDUSTRY_EMPTY", "行业码为空")
     if not INDUSTRY_RE.match(text):
-        raise FieldError("INDUSTRY_INVALID", f"行业码非法: {text}")
+        raise FieldError("INDUSTRY_INVALID", "行业码非法")
     return text
 
 
@@ -116,18 +116,18 @@ def normalize_decimal(value) -> Decimal:
         try:
             amount = Decimal(text)
         except InvalidOperation as exc:  # pragma: no cover - 依赖具体输入
-            raise FieldError("DECIMAL_INVALID", f"金额/数量非法: {value}") from exc
+            raise FieldError("DECIMAL_INVALID", "金额/数量非法") from exc
     if amount.is_nan() or amount.is_infinite():
-        raise FieldError("DECIMAL_INVALID", f"金额/数量非法: {value}")
+        raise FieldError("DECIMAL_INVALID", "金额/数量非法")
     if amount < 0:
-        raise FieldError("DECIMAL_NEGATIVE", f"金额/数量不可为负: {value}")
+        raise FieldError("DECIMAL_NEGATIVE", "金额/数量不可为负")
     return amount.quantize(Decimal("0.000001"))
 
 
 def normalize_int(value) -> int:
     amount = normalize_decimal(value)
     if amount != amount.to_integral_value():
-        raise FieldError("INT_NOT_INTEGER", f"期望整数，实际 {value}")
+        raise FieldError("INT_NOT_INTEGER", "期望整数")
     return int(amount)
 
 
@@ -146,7 +146,7 @@ def normalize_date(value) -> datetime:
             return datetime.strptime(text, pattern)
         except ValueError:
             continue
-    raise FieldError("DATE_INVALID", f"日期非法: {text}")
+    raise FieldError("DATE_INVALID", "日期非法")
 
 
 def normalize_currency(value) -> str:
@@ -154,7 +154,7 @@ def normalize_currency(value) -> str:
     if not text:
         raise FieldError("CURRENCY_EMPTY", "币种为空")
     if not re.match(r"^[A-Z]{3}$", text):
-        raise FieldError("CURRENCY_INVALID", f"币种非法: {text}")
+        raise FieldError("CURRENCY_INVALID", "币种非法")
     return text
 
 

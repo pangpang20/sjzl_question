@@ -74,6 +74,8 @@ class IngestResult:
     errors: list[dict] = field(default_factory=list)
     error_total: int = 0
     errors_truncated: bool = False
+    #: 全部失败行的物理行号（不受 ``errors`` 采样上限截断，保证重试可覆盖全量失败行）
+    failed_line_nos: list[int] = field(default_factory=list)
     rejected: list[RowError] = field(default_factory=list, repr=False)
     unmapped_columns: list[str] = field(default_factory=list)
     watermark_out: datetime | None = None
@@ -97,6 +99,7 @@ class IngestResult:
             "skipped_not_retried_rows": self.skipped_not_retried_rows,
             "error_total": self.error_total,
             "errors_truncated": self.errors_truncated,
+            "failed_line_nos": self.failed_line_nos,
             "errors": self.errors,
             "unmapped_columns": self.unmapped_columns,
             "watermark_out": self.watermark_out.isoformat() if self.watermark_out else None,
@@ -129,7 +132,10 @@ class IngestStateStore:
     def flush(self, source_sys: str, *, watermark: datetime | None, keys: dict[str, str]) -> None:
         entry = self._data.setdefault(source_sys, {"watermark": None, "keys": {}})
         if watermark is not None:
-            entry["watermark"] = watermark.isoformat()
+            # 水印只进不退：重试较旧的失败行不得让增量断点回退，避免后续增量重放区间数据
+            current = self.watermark(source_sys)
+            if current is None or watermark > current:
+                entry["watermark"] = watermark.isoformat()
         entry["keys"].update(keys)
         if self.path:
             with open(self.path, "w", encoding="utf-8") as handle:
@@ -160,8 +166,18 @@ class IngestService:
         self.max_error_samples = max_error_samples
 
     # ------------------------------------------------------------------ #
-    def run(self, request: IngestRequest, *, only_line_nos: set[int] | None = None) -> IngestResult:
-        """执行导入。``only_line_nos`` 用于「只重试指定物理行」，是失败重试的实现基础。"""
+    def run(
+        self,
+        request: IngestRequest,
+        *,
+        only_line_nos: set[int] | None = None,
+        bypass_watermark: bool = False,
+    ) -> IngestResult:
+        """执行导入。``only_line_nos`` 用于「只重试指定物理行」，是失败重试的实现基础。
+
+        ``bypass_watermark`` 供失败行重试使用：显式重试行必须无条件重新处理，
+        不能被增量水印 ``since`` 或已去重键静默跳过（否则任务会误报成功但数据丢失）。
+        """
 
         request.validate()
         started = time.perf_counter()
@@ -220,6 +236,7 @@ class IngestService:
                 result.rejected.append(row_error)
                 result.rejected_rows += 1
                 result.error_total += len(errors)
+                result.failed_line_nos.append(source_row.line_no)
                 if len(result.errors) < limit:
                     result.errors.append(row_error.as_dict())
                 else:
@@ -228,13 +245,13 @@ class IngestService:
 
             # 增量过滤与水印比较
             watermark_value = self._watermark_value(record, config)
-            if request.mode == INCREMENTAL and since is not None and watermark_value is not None:
+            if not bypass_watermark and request.mode == INCREMENTAL and since is not None and watermark_value is not None:
                 if watermark_value < since:
                     result.skipped_before_watermark_rows += 1
                     continue
 
             key = self._natural_key(record, config)
-            if request.mode == INCREMENTAL and key in known_keys:
+            if not bypass_watermark and request.mode == INCREMENTAL and key in known_keys:
                 if known_keys[key] == self._key_version(watermark_value):
                     result.skipped_unchanged_rows += 1
                     continue
@@ -275,7 +292,7 @@ class IngestService:
         lines = {int(no) for no in line_nos}
         if not lines:
             raise IngestError("line_nos 不能为空")
-        result = self.run(request, only_line_nos=lines)
+        result = self.run(request, only_line_nos=lines, bypass_watermark=True)
         result.job_ref = f"retry-{uuid.uuid4().hex[:12]}"
         result.warnings.append(f"本次仅重试 {len(lines)} 个物理行")
         return result
@@ -313,6 +330,7 @@ class IngestService:
                 )
                 retried.rejected_rows += 1
                 retried.error_total += len(errors)
+                retried.failed_line_nos.append(row_error.line_no)
                 retried.errors.append(retried.rejected[-1].as_dict())
                 continue
             record["_source_row_no"] = row_error.row_no
@@ -349,11 +367,11 @@ class IngestService:
             if problem == "REQUIRED_MISSING":
                 errors.append(FieldError(problem, f"必需字段 {name} 为空", field=name))
             elif problem == "PATTERN_MISMATCH":
-                errors.append(FieldError(problem, f"字段 {name} 格式非法: {value}", field=name))
+                errors.append(FieldError(problem, f"字段 {name} 格式非法", field=name))
             elif problem == "TOO_LONG":
                 errors.append(FieldError(problem, f"字段 {name} 超过 {spec.max_length} 字符", field=name))
             elif problem in ("NOT_DECIMAL", "NEGATIVE_VALUE"):
-                errors.append(FieldError(problem, f"字段 {name} 数值非法: {value}", field=name))
+                errors.append(FieldError(problem, f"字段 {name} 数值非法", field=name))
         return errors
 
     @staticmethod

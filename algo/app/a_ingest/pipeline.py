@@ -20,8 +20,7 @@ from ..a_governance.classification import ClassificationAudit, Classifier
 from ..a_governance.masking import (
     Desensitizer,
     MaskingReport,
-    UnauthorizedFieldError,
-    build_plaintext_projection,
+    find_plaintext_rule_leaks,
 )
 from ..a_governance.quality import QualityChecker, QualityReport, QualityThresholds
 from ..a_ingest.ingestion import IngestRequest, IngestResult, IngestService
@@ -114,21 +113,21 @@ class StandardizeService:
         release_records: list[dict] = []
         applied_all: list[dict] = []
         forced = 0
+        plaintext_leaks: set[str] = set()
         for record in ingest.records:
             masked, applied = self.desensitizer.apply(record, decisions, source_sys=request.source_sys)
             applied_all.extend(item.as_dict() for item in applied)
             forced += sum(1 for item in applied if item.forced)
             release_records.append(masked)
-            # 明文通道自检：脱敏结果不得残留超等级明文字段（仅为防御性断言）
-            try:
-                build_plaintext_projection(
-                    {k: v for k, v in masked.items() if not k.startswith("_")},
-                    self.classifier,
-                    source_sys=request.source_sys,
-                    plaintext_max_level=self.plaintext_max_level,
-                )
-            except UnauthorizedFieldError as exc:  # pragma: no cover - 规则配错时的防御分支
-                warnings.append(f"明文通道自检告警: {exc}")
+            # 明文通道自检：仅当「规则要求 keep」且字段超出明文许可等级时告警。
+            # 正常脱敏后的字段仍按分级名判定会误报，改为判断请求动作（keep 才是真实泄漏风险）。
+            plaintext_leaks.update(find_plaintext_rule_leaks(applied, self.plaintext_max_level))
+
+        if plaintext_leaks:
+            warnings.append(
+                "明文通道自检告警: 规则要求 keep 的字段超出明文许可等级 "
+                f"{self.plaintext_max_level}（已强制降级脱敏）: {', '.join(sorted(plaintext_leaks))}"
+            )
 
         if not enable_mask:
             release_records = []
