@@ -207,9 +207,15 @@ public class IngestJobService {
         job.setSourceRef(sourceRef);
         String status = resolveStatus(job, result, requestedLines);
         job.setStatus(status);
-        if ("FAILED".equals(status) && job.getBlockReason() == null) {
-            // 重试请求的物理行在源文件中不存在（源已变更）→ 一条也没处理到，必须留痕
-            job.setBlockReason("重试未命中任何请求的失败行：源文件中不存在对应物理行");
+        if (requestedLines != null && job.getBlockReason() == null) {
+            if ("FAILED".equals(status)) {
+                // 重试请求的物理行在源文件中不存在（源已变更）→ 一条也没处理到，必须留痕
+                job.setBlockReason("重试未命中任何请求的失败行：源文件中不存在对应物理行");
+            } else if ("PARTIAL".equals(status)) {
+                int accepted = job.getAcceptedRows() == null ? 0 : job.getAcceptedRows();
+                job.setBlockReason("重试仅成功处理 " + accepted + "/" + requestedLines
+                        + " 请求的失败行，其余行未成功处理（源变更未命中或被拒绝）");
+            }
         }
         job.setCreatedAt(LocalDateTime.now());
         job.setFinishedAt(LocalDateTime.now());
@@ -273,7 +279,15 @@ public class IngestJobService {
         }
         if (requestedLines != null) {
             // 重试请求的失败行一条都没落地（total=0 表示源文件里没有这些物理行）
-            return total <= 0 || accepted <= 0 ? "FAILED" : "SUCCEEDED";
+            if (total <= 0) {
+                return "FAILED";
+            }
+            // 部分命中：请求的失败行没有被全部处理（源变更导致部分物理行缺失，或行被静默丢弃），
+            // 必须报 PARTIAL 留痕，否则其余失败行会被静默遗忘
+            if (total < requestedLines || accepted < requestedLines) {
+                return "PARTIAL";
+            }
+            return "SUCCEEDED";
         }
         if (total > 0 && accepted == 0) {
             int skipped = number(result.get("skipped_unchanged_rows"))
