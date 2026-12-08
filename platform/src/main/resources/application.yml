@@ -27,6 +27,11 @@ mybatis-plus:
     banner: false
 
 sjzl:
+  security:
+    # 演示版自建 JWT；生产必须由 SJZL_JWT_SECRET 覆盖默认值
+    enabled: ${SJZL_SECURITY_ENABLED:true}
+    jwt-secret: ${SJZL_JWT_SECRET:sjzl-demo-dev-secret-change-me}
+    token-ttl-seconds: 28800
   algo:
     base-url: ${SJZL_ALGO_BASE_URL:http://localhost:8080}
     connect-timeout-ms: 2000

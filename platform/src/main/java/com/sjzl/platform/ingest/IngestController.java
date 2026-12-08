@@ -2,6 +2,7 @@ package com.sjzl.platform.ingest;
 
 import com.sjzl.platform.ingest.dto.IngestJobView;
 import com.sjzl.platform.ingest.dto.IngestRunRequest;
+import com.sjzl.platform.security.RequiresPermission;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -32,6 +33,7 @@ public class IngestController {
     }
 
     @PostMapping("/jobs")
+    @RequiresPermission("a:run")
     public ResponseEntity<IngestJobView> run(
             @Valid @RequestBody IngestRunRequest request,
             @RequestHeader(value = "X-Operator", defaultValue = "anonymous") String operator) {
@@ -39,11 +41,13 @@ public class IngestController {
     }
 
     @GetMapping("/jobs/{id}")
+    @RequiresPermission("a:read")
     public IngestJobView get(@PathVariable("id") Long id) {
         return ingestJobService.get(id);
     }
 
     @GetMapping("/jobs")
+    @RequiresPermission("a:read")
     public List<IngestJobView> recent(
             @RequestParam(value = "source_sys", required = false) String sourceSys,
             @RequestParam(value = "limit", defaultValue = "20") int limit) {
@@ -55,6 +59,7 @@ public class IngestController {
      * 若原始数据为内联内容，需在请求体中重新提供 content。
      */
     @PostMapping("/jobs/{id}/retry")
+    @RequiresPermission("a:run")
     public ResponseEntity<IngestJobView> retry(
             @PathVariable("id") Long id,
             @RequestBody(required = false) @Valid IngestRunRequest override,

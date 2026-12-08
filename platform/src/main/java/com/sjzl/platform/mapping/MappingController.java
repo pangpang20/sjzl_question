@@ -3,6 +3,7 @@ package com.sjzl.platform.mapping;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import com.sjzl.platform.ingest.entity.FieldMappingDoc;
+import com.sjzl.platform.security.RequiresPermission;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
@@ -30,6 +31,7 @@ public class MappingController {
     }
 
     @PostMapping("/validate")
+    @RequiresPermission("a:update")
     public Map<String, Object> validate(
             @Valid @RequestBody MappingValidationBody body,
             @RequestHeader(value = "X-Operator", defaultValue = "anonymous") String operator) {
@@ -37,6 +39,7 @@ public class MappingController {
     }
 
     @PutMapping("/{sourceSys}")
+    @RequiresPermission("a:update")
     public ResponseEntity<FieldMappingDoc> save(
             @PathVariable("sourceSys") String sourceSys,
             @RequestBody Map<String, Object> mapping,
@@ -45,6 +48,7 @@ public class MappingController {
     }
 
     @GetMapping("/{sourceSys}")
+    @RequiresPermission("a:read")
     public FieldMappingDoc latest(@PathVariable("sourceSys") String sourceSys) {
         return mappingService.latest(sourceSys);
     }
