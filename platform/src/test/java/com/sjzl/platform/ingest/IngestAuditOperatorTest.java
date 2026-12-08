@@ -70,9 +70,12 @@ class IngestAuditOperatorTest {
                                 "source_sys", "customs_declaration", "content", "报关单号\nCUS1\n"))))
                 .andExpect(status().isCreated());
 
+        // 仅核验本次 run 的审计行：测试 profile 的 H2 内存库跨 Spring 上下文共享，
+        // 其它测试类写入的同 op/target 审计行不应参与本断言（否则用例顺序相关）。
         List<AuditLog> audit = auditLogMapper.selectList(new LambdaQueryWrapper<AuditLog>()
                 .eq(AuditLog::getOp, "INGEST_RUN")
-                .eq(AuditLog::getTarget, "source_sys=customs_declaration"));
+                .eq(AuditLog::getTarget, "source_sys=customs_declaration")
+                .like(AuditLog::getDetail, "ingest-audit-1"));
         assertThat(audit).isNotEmpty();
         assertThat(audit).allMatch(log -> "customs01".equals(log.getOperator()));
         assertThat(audit).noneMatch(log -> "spoofed-user".equals(log.getOperator()));
