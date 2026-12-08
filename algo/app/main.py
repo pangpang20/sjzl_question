@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from . import __version__
 from .a_ingest.mapping import MappingConfigError
 from .a_ingest.reader import ReaderError
-from .api import governance_router, ingest_router, meta_router
+from .api import demo_router, governance_router, ingest_router, meta_router
 from .config import Settings, get_settings
 from .deps import ServiceContainer
 from .schemas import HealthCheck, HealthResponse
@@ -32,6 +32,7 @@ def create_app(container: ServiceContainer | None = None, settings: Settings | N
     app.include_router(meta_router)
     app.include_router(ingest_router)
     app.include_router(governance_router)
+    app.include_router(demo_router)
 
     @app.get("/health", response_model=HealthResponse, tags=["ops"])
     def health() -> HealthResponse:
