@@ -16,11 +16,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 未注入 {@code APP_CORS_ALLOWED_ORIGINS} 时默认值仍为本地开发来源
  * （localhost / 127.0.0.1 任意端口），避免为了修复部署而放开为 *。
+ *
+ * <p>默认允许列表在此显式钉住：{@code application.yml} 的值取自环境变量
+ * {@code APP_CORS_ALLOWED_ORIGINS}，若测试进程恰好注入了含部署来源的值，
+ * 「部署来源仍被拒绝」的断言会失效。</p>
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@TestPropertySource(properties = "sjzl.security.enabled=false")
+@TestPropertySource(properties = {
+        "sjzl.security.enabled=false",
+        "app.cors.allowed-origins=http://localhost:*,http://127.0.0.1:*"
+})
 class CorsDefaultConfigTest {
 
     @Autowired
