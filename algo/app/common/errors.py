@@ -63,10 +63,10 @@ class RowError:
         )
 
     def as_dict(self) -> dict:
+        # raw_digest 是无盐确定性哈希：出现在算法层响应即可跨任务关联同一行、离线猜低熵行值，不外泄
         return {
             "source_sys": self.source_sys,
             "row_no": self.row_no,
             "line_no": self.line_no,
-            "raw_digest": self.raw_digest,
             "errors": [err.as_dict() for err in self.errors],
         }

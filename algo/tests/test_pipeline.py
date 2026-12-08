@@ -89,3 +89,59 @@ def test_every_configured_source_can_run_pipeline(container, source_sys):
     report = container.standardizer.run(IngestRequest(source_sys=source_sys, content=content))
 
     assert report.ingest.total_rows == 0
+
+def test_normally_masked_pipeline_has_no_plaintext_channel_warning(container):
+    report = container.standardizer.run(
+        IngestRequest(source_sys="customs_declaration", content=CUSTOMS_CSV)
+    )
+
+    assert not any("明文通道自检告警" in warning for warning in report.warnings)
+
+
+def test_misconfigured_keep_rule_still_triggers_plaintext_warning(container):
+    from app.a_governance.classification import (
+        ClassificationRule,
+        ClassificationRuleset,
+        Classifier,
+    )
+    from app.a_ingest.pipeline import StandardizeService
+
+    ruleset = ClassificationRuleset(
+        version="leak-test",
+        default_level="L2",
+        default_action="mask",
+        rules=(
+            ClassificationRule(id="LEAK-USCC", level="L3", action="keep", fields=("uscc",)),
+        ),
+    )
+    service = StandardizeService(
+        container.ingestor,
+        Classifier(ruleset),
+        container.desensitizer,
+        container.quality_checker,
+    )
+
+    report = service.run(IngestRequest(source_sys="customs_declaration", content=CUSTOMS_CSV))
+
+    assert any("明文通道自检告警" in warning for warning in report.warnings)
+    assert report.release_records[0]["uscc"] != "91310000MA1K35Q123"
+
+
+def test_plaintext_warning_driven_by_forced_masking_decisions(container):
+    """明文通道告警只来源于 masking 的 forced 判定（超等级 + 请求 keep），pipeline 不另算一遍。"""
+
+    from app.a_governance.masking import Desensitizer
+    from app.a_ingest.pipeline import StandardizeService
+
+    service = StandardizeService(
+        container.ingestor,
+        container.classifier,
+        Desensitizer("test-salt", plaintext_max_level="L1"),
+        container.quality_checker,
+        plaintext_max_level="L1",
+    )
+
+    report = service.run(IngestRequest(source_sys="customs_declaration", content=CUSTOMS_CSV))
+
+    assert report.masking.forced_count >= 1
+    assert any("明文通道自检告警" in warning and "biz_no" in warning for warning in report.warnings)

@@ -38,7 +38,7 @@
 | 未授权字段不得进入明文通道 | `build_plaintext_projection` / `assert_pprl_input` | `test_masking.py`、`POST /plaintext/projection` |
 | 质量报告含逐字段空值率与异常样例 | `QualityChecker`（字段级 null_rate/format_error_rate + 脱敏样例） | `test_quality.py` |
 | 不达标可阻断对齐 | `QualityReport.blocking` + 流水线闸门清空 `records` | `test_pipeline.py`、`test_quality.py` |
-| 每功能配测试并单独提交 | 9 个提交，测试与实现分离 | `git log` |
+| 每功能配测试并单独提交 | 测试与实现分离提交（数量以 `git log` 为准） | `git log` |
 | 会话总结 | `agent_doc/sessions/2026-12-07-S1三端骨架与模块A.md` | — |
 
 ## 4. 范围内的设计约束
@@ -47,6 +47,8 @@
 2. **域内/出域分离**：算法层产出「域内标准记录」（供 PPRL/ER 使用）与「可出域脱敏记录」两份产物，闸门未通过时两者都置空。
 3. **规则可追溯**：分级规则集带 version + SHA-256 签名，映射配置带 version + 签名，每次导入/映射变更写入审计。
 4. **算法层不可用即降级**：平台健康检查返回 `degraded` 而非 5xx；导入任务落 FAILED 记录并审计留痕。
+5. **任务状态可解释**：`SUCCEEDED` 只授予「确实处理完成」的运行——增量空跑（行被水位/已存键正确跳过）为 `SUCCEEDED`；重试必须覆盖全部请求物理行，覆盖不足或算法层跳过未命中行判 `PARTIAL`。
+6. **错误清单不含可关联标识**：平台库 `errors_json` 只保留 `row_no/line_no/code/field/source_field`；行级无盐哈希 `raw_digest` 不作为持久化字段（可跨任务关联、可离线猜测）。历史任务错误样本被截断时，重试拒绝静默按样本执行。
 
 ## 5. 不在本 Issue 范围
 

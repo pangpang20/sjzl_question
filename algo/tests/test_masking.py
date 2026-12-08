@@ -12,6 +12,7 @@ from app.a_governance.masking import (
     UnauthorizedFieldError,
     assert_pprl_input,
     build_plaintext_projection,
+    is_over_plaintext_level,
 )
 from tests.conftest import CONFIG_DIR
 
@@ -142,3 +143,9 @@ def test_pprl_input_assertion_rejects_sensitive_payload(classifier):
 def test_empty_salt_is_rejected():
     with pytest.raises(MaskingError):
         Desensitizer("")
+
+def test_over_plaintext_level_is_single_judgement_entry():
+    """超等级判定由 masking 统一暴露，pipeline 不再重复实现同一规则。"""
+
+    assert is_over_plaintext_level("L3", "L2") is True
+    assert is_over_plaintext_level("L2", "L2") is False

@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ..common.errors import FieldError, RowError
 from ..common.fields import FIELD_INDEX
@@ -97,6 +98,7 @@ class IngestResult:
             "skipped_not_retried_rows": self.skipped_not_retried_rows,
             "error_total": self.error_total,
             "errors_truncated": self.errors_truncated,
+            "failed_line_nos": [row.line_no for row in self.rejected],
             "errors": self.errors,
             "unmapped_columns": self.unmapped_columns,
             "watermark_out": self.watermark_out.isoformat() if self.watermark_out else None,
@@ -116,31 +118,61 @@ class IngestStateStore:
     def __init__(self, path: str | None = None):
         self.path = path
         self._data: dict[str, dict] = {}
+        self._lock = threading.RLock()
         if path and os.path.exists(path):
             try:
                 with open(path, encoding="utf-8") as handle:
                     self._data = json.load(handle)
             except (OSError, json.JSONDecodeError):
                 self._data = {}
+            # 存量状态可能由修复前的构建写入（键版本带 +08:00 偏移），载入时即归一，
+            # 避免与归一后的新版本字符串不等、导致同一行每次增量都被重复接受
+            for entry in self._data.values():
+                if isinstance(entry, dict) and isinstance(entry.get("keys"), dict):
+                    entry["keys"] = {
+                        key: _normalize_version(version)
+                        for key, version in entry["keys"].items()
+                    }
 
     def state(self, source_sys: str) -> dict:
-        return dict(self._data.get(source_sys, {}))
+        # 读侧与 flush 共用同一把锁并返回独立副本：否则 known_keys 快照可能读到并发 flush 的中间状态，
+        # 同一 source_sys 并发导入会重复接受同一行。存量键版本在读取时归一，兼容修复前落盘的带偏移版本。
+        with self._lock:
+            entry = self._data.get(source_sys, {})
+            keys = {
+                key: _normalize_version(version)
+                for key, version in (entry.get("keys") or {}).items()
+            }
+            return {"watermark": entry.get("watermark"), "keys": keys}
 
     def flush(self, source_sys: str, *, watermark: datetime | None, keys: dict[str, str]) -> None:
-        entry = self._data.setdefault(source_sys, {"watermark": None, "keys": {}})
-        if watermark is not None:
-            entry["watermark"] = watermark.isoformat()
-        entry["keys"].update(keys)
-        if self.path:
-            with open(self.path, "w", encoding="utf-8") as handle:
-                json.dump(self._data, handle, ensure_ascii=False, indent=2)
+        # 并发 flush 的读-比较-写必须串行：否则旧刷新可能晚于新刷新落盘，水位/键版本回退
+        with self._lock:
+            entry = self._data.setdefault(source_sys, {"watermark": None, "keys": {}})
+            if watermark is not None:
+                # 水位只进不退：重试较旧的失败行不得把增量断点回拨，否则后续增量会重放区间数据
+                normalized = _naive(watermark)
+                current = self.watermark(source_sys)
+                if current is None or normalized > current:
+                    entry["watermark"] = normalized.isoformat()
+            # 键版本同样只进不退：较旧的重试不得覆盖较新的存储版本，否则新行会被判为已变更反复处理
+            # 版本先归一再比较/落盘：存量带偏移版本与归一后版本同一时刻必须视为相同
+            for key, version in keys.items():
+                candidate = _normalize_version(version)
+                existing = entry["keys"].get(key)
+                if existing is None or _version_newer(candidate, _normalize_version(existing)):
+                    entry["keys"][key] = candidate
+            if self.path:
+                with open(self.path, "w", encoding="utf-8") as handle:
+                    json.dump(self._data, handle, ensure_ascii=False, indent=2)
 
     def watermark(self, source_sys: str) -> datetime | None:
-        raw = self._data.get(source_sys, {}).get("watermark")
+        with self._lock:
+            raw = self._data.get(source_sys, {}).get("watermark")
         if not raw:
             return None
         try:
-            return datetime.fromisoformat(raw)
+            return _naive(datetime.fromisoformat(raw))
         except ValueError:
             return None
 
@@ -183,7 +215,10 @@ class IngestService:
         limit = request.max_error_samples if request.max_error_samples is not None else self.max_error_samples
 
         state = self.state_store.state(request.source_sys)
-        since = request.since or self.state_store.watermark(request.source_sys)
+        # since 可能来自 HTTP 参数（ISO-8601 允许 +08:00 偏移 → aware），而记录水位为 naive；
+        # 在解析处一次性归一到 UTC naive，避免过滤分支比较时抛 TypeError（键版本比较另行处理）。
+        raw_since = request.since or self.state_store.watermark(request.source_sys)
+        since = _naive(raw_since) if raw_since is not None else None
         known_keys: dict[str, str] = dict(state.get("keys") or {})
         new_keys: dict[str, str] = {}
         unmapped: set[str] = set()
@@ -228,13 +263,21 @@ class IngestService:
 
             # 增量过滤与水印比较
             watermark_value = self._watermark_value(record, config)
-            if request.mode == INCREMENTAL and since is not None and watermark_value is not None:
+            # 失败行重试以物理行定位为目标：绕过增量水位过滤，避免修复行被静默跳过
+            if (
+                only_line_nos is None
+                and request.mode == INCREMENTAL
+                and since is not None
+                and watermark_value is not None
+            ):
                 if watermark_value < since:
                     result.skipped_before_watermark_rows += 1
                     continue
 
             key = self._natural_key(record, config)
-            if request.mode == INCREMENTAL and key in known_keys:
+            # 显式选中的重试行必须真正重跑：重试的前提就是该行上轮未成功，
+            # 因此即使其自然键+版本已存，也不得再按"未变更"静默跳过
+            if request.mode == INCREMENTAL and only_line_nos is None and key in known_keys:
                 if known_keys[key] == self._key_version(watermark_value):
                     result.skipped_unchanged_rows += 1
                     continue
@@ -349,11 +392,11 @@ class IngestService:
             if problem == "REQUIRED_MISSING":
                 errors.append(FieldError(problem, f"必需字段 {name} 为空", field=name))
             elif problem == "PATTERN_MISMATCH":
-                errors.append(FieldError(problem, f"字段 {name} 格式非法: {value}", field=name))
+                errors.append(FieldError(problem, f"字段 {name} 格式非法", field=name))
             elif problem == "TOO_LONG":
                 errors.append(FieldError(problem, f"字段 {name} 超过 {spec.max_length} 字符", field=name))
             elif problem in ("NOT_DECIMAL", "NEGATIVE_VALUE"):
-                errors.append(FieldError(problem, f"字段 {name} 数值非法: {value}", field=name))
+                errors.append(FieldError(problem, f"字段 {name} 数值非法", field=name))
         return errors
 
     @staticmethod
@@ -363,10 +406,12 @@ class IngestService:
             return None
         value = record.get(field_name)
         if isinstance(value, datetime):
-            return value
+            # 记录日期可能带偏移（normalize_date 支持 %z），在解析处即归一为 UTC naive，
+            # 否则后续与 since / 水位最大值和键版本比较会抛 TypeError
+            return _naive(value)
         if isinstance(value, str) and value:
             try:
-                return datetime.fromisoformat(value)
+                return _naive(datetime.fromisoformat(value))
             except ValueError:
                 return None
         return None
@@ -383,3 +428,39 @@ class IngestService:
 
 def _elapsed(started: float) -> int:
     return int((time.perf_counter() - started) * 1000)
+
+
+def _naive(value: datetime) -> datetime:
+    """把水位统一到"无时区"的 UTC 表示，避免带偏移与不带偏移混用比较时抛 TypeError。"""
+
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _normalize_version(value: str) -> str:
+    """把键版本字符串归一到 UTC naive 的 ISO 形式；不可解析的版本原样返回。"""
+
+    text = str(value or "")
+    if not text:
+        return text
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    return _naive(parsed).isoformat()
+
+
+def _version_newer(candidate: str, existing: str) -> bool:
+    """判断候选键版本是否比已存版本更新（空串表示无水位，最早）。"""
+
+    if not existing:
+        return True
+    if not candidate:
+        return False
+    try:
+        # 带偏移与不带偏移的键版本必须归一到同一时区语义再比较，否则抛 TypeError
+        return _naive(datetime.fromisoformat(candidate)) > _naive(datetime.fromisoformat(existing))
+    except (ValueError, TypeError):
+        # 非法/非字符串版本退化为字典序比较，保证不因解析异常中断导入
+        return candidate > existing

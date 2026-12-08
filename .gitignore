@@ -22,6 +22,15 @@ npm-debug.log*
 # 本地工具链（JDK / Maven / npm 缓存，体积大且与项目无关）
 .toolchain/
 
+# 任务运行残留（会话凭据脚本、平台元数据，严禁提交）
+.git-askpass.sh
+.project-info/
+# 技能物化产物按类型忽略：显式提交项目技能（.skills/<name>/SKILL.md）仍可入库，避免整目录被吞
+.skills/**/FALLBACK.md
+.skills/**/references/
+.skills/**/scripts/
+.skills/**/templates/
+
 # 数据（敏感 / 大文件，不提交）
 data/raw/
 *.db

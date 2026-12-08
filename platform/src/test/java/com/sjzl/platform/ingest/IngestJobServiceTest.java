@@ -146,6 +146,28 @@ class IngestJobServiceTest {
     }
 
     @Test
+    void retryRecordsFailedJobAndAuditWhenAlgoUnavailable() {
+        IngestJob previous = new IngestJob();
+        previous.setId(11L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("full");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setMappingVersion("1");
+        previous.setErrorsJson("[{\"row_no\":2,\"line_no\":3},{\"row_no\":5,\"line_no\":6}]");
+        when(jobMapper.selectById(11L)).thenReturn(previous);
+        when(algoClient.retry(any())).thenThrow(new AlgoUnavailableException("retry", "connection reset"));
+
+        assertThatThrownBy(() -> service.retry(11L, null, "alice"))
+                .isInstanceOf(AlgoUnavailableException.class);
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(jobMapper).insert(captor.capture());
+        assertThat(captor.getValue().getStatus()).isEqualTo("FAILED");
+        assertThat(captor.getValue().getBlockReason()).contains("connection reset");
+        verify(auditService).record(eq("INGEST_RETRY_FAILED"), eq("alice"), anyString(), any(), any());
+    }
+
+    @Test
     void retryWithoutFailedRowsIsRejected() {
         IngestJob previous = new IngestJob();
         previous.setId(8L);
@@ -177,5 +199,169 @@ class IngestJobServiceTest {
         when(jobMapper.selectById(404L)).thenReturn(null);
 
         assertThatThrownBy(() -> service.get(404L)).hasMessageContaining("导入任务不存在");
+    }
+
+    @Test
+    void persistedErrorsStripBusinessValues() {
+        when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "ingest-plain",
+                "total_rows", 1,
+                "accepted_rows", 0,
+                "rejected_rows", 1,
+                "blocked", false,
+                "errors", List.of(Map.of(
+                        "row_no", 2,
+                        "line_no", 3,
+                        "raw_digest", "digest-1",
+                        "errors", List.of(Map.of(
+                                "code", "USCC_INVALID",
+                                "field", "uscc",
+                                "message", "统一社会信用代码非法: 12345")))))));
+
+        service.run(request("/data/customs.csv"), "alice");
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(jobMapper).insert(captor.capture());
+        assertThat(captor.getValue().getErrorsJson()).doesNotContain("12345");
+        assertThat(captor.getValue().getErrorsJson()).contains("USCC_INVALID");
+        // 无盐确定性行哈希可被离线猜测/跨任务关联，不得随错误清单落库
+        assertThat(captor.getValue().getErrorsJson()).doesNotContain("digest-1");
+        assertThat(captor.getValue().getErrorsJson()).doesNotContain("raw_digest");
+    }
+
+    @Test
+    void incrementalNoOpImportIsSucceeded() {
+        when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "ingest-noop",
+                "total_rows", 2,
+                "accepted_rows", 0,
+                "rejected_rows", 0,
+                "skipped_before_watermark_rows", 1,
+                "skipped_unchanged_rows", 1,
+                "blocked", false)));
+
+        IngestJobView view = service.run(request("/data/customs.csv"), "alice");
+
+        assertThat(view.status()).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    void retrySkippingRequestedLinesIsPartial() {
+        IngestJob previous = new IngestJob();
+        previous.setId(21L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("incremental");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"line_no\":3},{\"line_no\":6}]");
+        when(jobMapper.selectById(21L)).thenReturn(previous);
+        when(algoClient.retry(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-partial",
+                "total_rows", 1,
+                "accepted_rows", 1,
+                "rejected_rows", 0,
+                "skipped_not_retried_rows", 1,
+                "blocked", false)));
+
+        IngestJobView view = service.retry(21L, null, "alice");
+
+        assertThat(view.status()).isEqualTo("PARTIAL");
+    }
+
+    @Test
+    void retryCoveringFewerRowsThanRequestedIsPartial() {
+        IngestJob previous = new IngestJob();
+        previous.setId(22L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("full");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"line_no\":3},{\"line_no\":6}]");
+        when(jobMapper.selectById(22L)).thenReturn(previous);
+        when(algoClient.retry(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-short",
+                "total_rows", 1,
+                "accepted_rows", 1,
+                "rejected_rows", 0,
+                "blocked", false)));
+
+        IngestJobView view = service.retry(22L, null, "alice");
+
+        assertThat(view.status()).isEqualTo("PARTIAL");
+    }
+
+    @Test
+    void successfulRetryCoveringAllRequestedLinesIsSucceededDespiteSkippedOthers() {
+        IngestJob previous = new IngestJob();
+        previous.setId(24L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("full");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"line_no\":3}]");
+        when(jobMapper.selectById(24L)).thenReturn(previous);
+        when(algoClient.retry(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-ok",
+                "total_rows", 1,
+                "accepted_rows", 1,
+                "rejected_rows", 0,
+                "skipped_not_retried_rows", 2,
+                "blocked", false)));
+
+        IngestJobView view = service.retry(24L, null, "alice");
+
+        assertThat(view.status()).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    void legacyJobWithTruncatedErrorSamplesRefusesSilentPartialRetry() {
+        IngestJob previous = new IngestJob();
+        previous.setId(23L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("full");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setRejectedRows(5);
+        previous.setErrorsJson("[{\"line_no\":3},{\"line_no\":4}]");
+        when(jobMapper.selectById(23L)).thenReturn(previous);
+
+        assertThatThrownBy(() -> service.retry(23L, null, "alice"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("截断");
+    }
+
+    @Test
+    void retryUsesFullFailedLineListBeyondErrorSamples() {
+        IngestJob previous = new IngestJob();
+        previous.setId(11L);
+        previous.setSourceSys("customs_declaration");
+        previous.setMode("full");
+        previous.setSourceRef("/data/customs.csv");
+        previous.setErrorsJson("[{\"row_no\":2,\"line_no\":3}]");
+        previous.setFailedLineNosJson("[3,6,9]");
+        when(jobMapper.selectById(11L)).thenReturn(previous);
+
+        ArgumentCaptor<Map<String, Object>> bodyCaptor = ArgumentCaptor.forClass(Map.class);
+        when(algoClient.retry(bodyCaptor.capture())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "retry-full",
+                "total_rows", 3,
+                "accepted_rows", 3,
+                "rejected_rows", 0,
+                "blocked", false,
+                "mapping_version", "1")));
+
+        service.retry(11L, null, "alice");
+
+        assertThat(bodyCaptor.getValue().get("line_nos")).isEqualTo(List.of(3, 6, 9));
+    }
+
+    @Test
+    void noAcceptedAndNoRejectedIsNotReportedAsSucceeded() {
+        when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
+                "job_ref", "ingest-skipped",
+                "total_rows", 1,
+                "accepted_rows", 0,
+                "rejected_rows", 0,
+                "blocked", false)));
+
+        IngestJobView view = service.run(request("/data/customs.csv"), "alice");
+
+        assertThat(view.status()).isNotEqualTo("SUCCEEDED");
     }
 }
