@@ -5,14 +5,16 @@ import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-/** 注册统一权限中间件与演示用 CORS（vite 直连/预检）。 */
+/** 注册统一权限中间件与 CORS（vite 直连/预检）；允许来源由 {@link CorsProperties} 注入。 */
 @Configuration
 public class SecurityConfig implements WebMvcConfigurer {
 
     private final PermissionInterceptor permissionInterceptor;
+    private final CorsProperties corsProperties;
 
-    public SecurityConfig(PermissionInterceptor permissionInterceptor) {
+    public SecurityConfig(PermissionInterceptor permissionInterceptor, CorsProperties corsProperties) {
         this.permissionInterceptor = permissionInterceptor;
+        this.corsProperties = corsProperties;
     }
 
     @Override
@@ -23,7 +25,7 @@ public class SecurityConfig implements WebMvcConfigurer {
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/api/**")
-                .allowedOriginPatterns("http://localhost:*", "http://127.0.0.1:*")
+                .allowedOriginPatterns(corsProperties.allowedOrigins().toArray(String[]::new))
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("Authorization", "Content-Type")
                 .maxAge(3600);
