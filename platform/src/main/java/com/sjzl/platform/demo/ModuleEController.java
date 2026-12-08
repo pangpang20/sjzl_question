@@ -26,6 +26,12 @@ public class ModuleEController {
         this.service = service;
     }
 
+    @GetMapping("/api/v1/entities")
+    @RequiresPermission("e:read")
+    public List<Views.EntityView> entities() {
+        return service.entities(UserContext.require());
+    }
+
     @GetMapping("/api/v1/entities/{id}/profile")
     @RequiresPermission("e:read")
     public Map<String, Object> profile(@PathVariable("id") long id) {

@@ -35,6 +35,15 @@ public class ModuleEService {
         this.auditService = audit;
     }
 
+    /** 可访问企业清单（画像页选择器；已按行级/列级权限裁剪）。 */
+    public List<Views.EntityView> entities(UserPrincipal user) {
+        return store.entities.values().stream()
+                .filter(entity -> rowFilter.visible(user, entity))
+                .sorted(Comparator.comparing(Models.Entity::name))
+                .map(entity -> views.entity(entity, user))
+                .toList();
+    }
+
     /** 企业风险画像：身份 + 关联图 + 时间线 + 风险分项（数据脱敏随登录主体）。 */
     public Map<String, Object> profile(long entityId, UserPrincipal user) {
         Models.Entity entity = store.entity(entityId);

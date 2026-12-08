@@ -35,8 +35,9 @@ public class AuthService {
         UserPrincipal principal = UserPrincipal.of(
                 account.username(), account.displayName(), account.role(), account.jurisdiction());
         String token = tokenService.issue(principal);
+        List<String> permissions = permissions(principal.role());
         return new AuthViews.LoginResponse(token, userView(principal),
-                permissions(principal.role()), PermissionCatalog.menus(permissions(principal.role())));
+                permissions, PermissionCatalog.menus(Set.copyOf(permissions)));
     }
 
     public UserPrincipal authenticate(String token) {
@@ -53,7 +54,8 @@ public class AuthService {
     public AuthViews.MeResponse me() {
         UserPrincipal principal = UserContext.require();
         List<String> permissions = permissions(principal.role());
-        return new AuthViews.MeResponse(userView(principal), permissions, PermissionCatalog.menus(permissions));
+        return new AuthViews.MeResponse(userView(principal), permissions,
+                PermissionCatalog.menus(Set.copyOf(permissions)));
     }
 
     public UserPrincipal current() {
