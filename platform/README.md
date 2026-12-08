@@ -70,4 +70,4 @@ Flyway 迁移：`src/main/resources/db/migration/`。启动自动建表，无需
 | GET | `/api/v1/mappings/{sourceSys}` | 当前启用映射 |
 | GET | `/api/v1/audit?op=&operator=&limit=` | 审计检索 |
 
-请求头 `X-Operator` 用于审计留痕（S5 接入 RBAC 后改由令牌解析）。
+审计操作人取自认证令牌主体（`UserContext.operatorName()`），不采用客户端自报请求头。
