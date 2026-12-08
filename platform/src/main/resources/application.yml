@@ -37,6 +37,12 @@ sjzl:
     connect-timeout-ms: 2000
     read-timeout-ms: 120000
 
+app:
+  cors:
+    # 允许的跨源来源（逗号分隔 origin pattern，不支持 *）；部署时注入部署地址，例如
+    # APP_CORS_ALLOWED_ORIGINS=http://localhost:*,http://127.0.0.1:*,http://139.159.242.153:5173
+    allowed-origins: "${APP_CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}"
+
 management:
   endpoints:
     web:

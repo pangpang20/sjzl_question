@@ -49,6 +49,8 @@ services:
       SJZL_DB_USER: ${SJZL_DB_USER:-sjzl}
       SJZL_DB_PASSWORD: ${SJZL_DB_PASSWORD:-sjzl_dev_password}
       SJZL_ALGO_BASE_URL: http://algo:8080
+      # 跨源允许来源（逗号分隔 origin pattern，不支持 *）；不注入时回落本地开发来源
+      APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*}
     ports:
       - "${SJZL_PLATFORM_PORT:-8081}:8081"
     healthcheck:

@@ -19,6 +19,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -49,8 +50,11 @@ class IngestAuditOperatorTest {
 
     @Test
     void auditOperatorComesFromTokenSubjectNotRequestHeader() throws Exception {
+        // 每次调用使用唯一作业引用：同一 JVM 内重跑时，上一次成功写入的审计行不会让
+        // 「本次是否真的写入」的断言空过（固定引用会被 like 查询一并命中）。
+        String jobRef = "ingest-audit-" + UUID.randomUUID();
         when(algoClient.ingest(any())).thenReturn(Map.of("result", Map.of(
-                "job_ref", "ingest-audit-1",
+                "job_ref", jobRef,
                 "source_sys", "customs_declaration",
                 "mode", "full",
                 "total_rows", 1,
@@ -70,9 +74,12 @@ class IngestAuditOperatorTest {
                                 "source_sys", "customs_declaration", "content", "报关单号\nCUS1\n"))))
                 .andExpect(status().isCreated());
 
+        // 仅核验本次 run 的审计行：测试 profile 的 H2 内存库跨 Spring 上下文共享，
+        // 其它测试类写入的同 op/target 审计行不应参与本断言（否则用例顺序相关）。
         List<AuditLog> audit = auditLogMapper.selectList(new LambdaQueryWrapper<AuditLog>()
                 .eq(AuditLog::getOp, "INGEST_RUN")
-                .eq(AuditLog::getTarget, "source_sys=customs_declaration"));
+                .eq(AuditLog::getTarget, "source_sys=customs_declaration")
+                .like(AuditLog::getDetail, jobRef));
         assertThat(audit).isNotEmpty();
         assertThat(audit).allMatch(log -> "customs01".equals(log.getOperator()));
         assertThat(audit).noneMatch(log -> "spoofed-user".equals(log.getOperator()));
