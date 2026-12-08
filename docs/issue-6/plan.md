@@ -54,9 +54,9 @@ algo (FastAPI) 确定性演示接口：价格分位数、三流比对、候选�
 | 方法 | 路径 | 权限 |
 |---|---|---|
 | GET | `/api/v1/a/quality-reports` | `a:read` |
-| POST/PUT/DELETE | `/api/v1/a/quality-reports[/{id}]` | `a:update` |
+| POST/PUT/DELETE | `/api/v1/a/quality-reports[/{id}]` | `a:create` / `a:update` / `a:delete` |
 | GET | `/api/v1/a/classification-rules` | `a:read` |
-| POST/PUT/DELETE | `/api/v1/a/classification-rules[/{id}]` | `a:update` |
+| POST/PUT/DELETE | `/api/v1/a/classification-rules[/{id}]` | `a:create` / `a:update` / `a:delete` |
 | GET | `/api/v1/pprl/batches` | `b:read` |
 | POST/PUT/DELETE | `/api/v1/pprl/batches[/{id}]` | `b:update` |
 | POST | `/api/v1/pprl/batches/{id}/run` | `b:run` |

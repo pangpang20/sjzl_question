@@ -130,7 +130,7 @@ onMounted(load)
           <el-option label="警告" value="警告" />
           <el-option label="阻断" value="阻断" />
         </el-select>
-        <el-button :disabled="!hasPermission('a:update')" type="primary" @click="openCreate">生成报告</el-button>
+        <el-button :disabled="!hasPermission('a:create')" type="primary" @click="openCreate">生成报告</el-button>
       </template>
     </PageHeader>
 

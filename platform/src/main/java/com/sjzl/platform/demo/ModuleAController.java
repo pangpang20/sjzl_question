@@ -37,7 +37,7 @@ public class ModuleAController {
     }
 
     @PostMapping("/quality-reports")
-    @RequiresPermission("a:update")
+    @RequiresPermission("a:create")
     public ResponseEntity<Views.QualityReportView> createQualityReport(
             @RequestBody DemoRequests.QualityReportRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -65,7 +65,7 @@ public class ModuleAController {
     }
 
     @PostMapping("/classification-rules")
-    @RequiresPermission("a:update")
+    @RequiresPermission("a:create")
     public ResponseEntity<Views.ClassificationRuleView> createRule(
             @RequestBody DemoRequests.ClassificationRuleRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(service.createRule(request, UserContext.require()));

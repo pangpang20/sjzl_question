@@ -95,7 +95,7 @@ onMounted(load)
     <PageHeader title="分类分级与脱敏" tag="A2"
       description="按字段打标并配置脱敏策略；级别高于当前用户分级上限的字段在接口出口统一脱敏。">
       <template #actions>
-        <el-button :disabled="!hasPermission('a:update')" type="primary" @click="openCreate">新增规则</el-button>
+        <el-button :disabled="!hasPermission('a:create')" type="primary" @click="openCreate">新增规则</el-button>
       </template>
     </PageHeader>
 
