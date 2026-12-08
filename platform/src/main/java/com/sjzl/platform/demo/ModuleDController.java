@@ -115,7 +115,7 @@ public class ModuleDController {
     @GetMapping("/detection-runs")
     @RequiresPermission("d:read")
     public List<Views.DetectionRunView> runs() {
-        return service.runs();
+        return service.runs(UserContext.require());
     }
 
     @GetMapping("/summary")

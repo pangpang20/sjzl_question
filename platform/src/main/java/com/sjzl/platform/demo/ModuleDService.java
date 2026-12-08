@@ -125,17 +125,23 @@ public class ModuleDService {
         if (entityName == null || entityName.isBlank()) {
             throw new IllegalArgumentException("entity_name 或 entity_id 至少提供一个");
         }
+        String jurisdiction = blankTo(request.jurisdiction(), user.jurisdiction());
+        int classification = request.classification() == null ? 3 : request.classification();
+        if (classification < 1 || classification > 4) {
+            throw new IllegalArgumentException("classification 必须在 1~4 之间");
+        }
         long id = store.nextId();
         Models.Suspect suspect = new Models.Suspect(id,
                 request.entityId() == null ? 0 : request.entityId(), entityName, request.riskScore(),
                 request.riskFactors() == null ? List.of() : request.riskFactors(),
-                normalizeStatus(request.status(), "待核查"),
-                blankTo(request.jurisdiction(), user.jurisdiction()),
-                request.classification() == null ? 3 : request.classification(),
+                normalizeStatus(request.status(), "待核查"), jurisdiction, classification,
                 LocalDateTime.now(), null, null, null);
+        // 写操作越权判定：请求体自带的分级/辖区必须落在主体授权范围内，否则 403（不可借 create 越权造高敏/跨辖区记录）。
+        evaluator.requireAccess(user, suspect, "d:create");
         store.suspects.put(id, suspect);
         auditService.record("SUSPECT_CREATE", user.username(), "suspect=" + id, null,
-                Map.of("risk_score", suspect.riskScore(), "status", suspect.status()));
+                Map.of("risk_score", suspect.riskScore(), "status", suspect.status(),
+                        "jurisdiction", suspect.jurisdiction(), "classification", suspect.classification()));
         return views.suspect(suspect, user);
     }
 
@@ -252,8 +258,10 @@ public class ModuleDService {
         return views.run(run);
     }
 
-    public List<Views.DetectionRunView> runs() {
+    /** 检测运行列表按登录主体过滤：全辖区角色可见全部，其余仅可见本人发起的运行。 */
+    public List<Views.DetectionRunView> runs(UserPrincipal user) {
         return store.detectionRuns.values().stream()
+                .filter(run -> user.role().allJurisdictions() || user.username().equals(run.operator()))
                 .sorted(Comparator.comparing(Models.DetectionRun::createdAt).reversed())
                 .map(views::run).toList();
     }

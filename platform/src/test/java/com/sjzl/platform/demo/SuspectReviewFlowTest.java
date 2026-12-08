@@ -77,6 +77,65 @@ class SuspectReviewFlowTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void createSuspectRejectsClassificationAboveCeiling() throws Exception {
+        String token = login("customs01");
+        // 海关业务人员分级上限为 3，请求体声明分类 4（核心）应 403，不得越权造高敏记录。
+        mockMvc.perform(post("/api/v1/d/suspects")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "entity_id", 1, "risk_score", 70, "jurisdiction", "宁波", "classification", 4))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("FORBIDDEN"));
+    }
+
+    @Test
+    void createSuspectRejectsCrossJurisdiction() throws Exception {
+        String token = login("customs01");
+        // 海关业务人员辖区为宁波，请求体声明上海辖区应 403。
+        mockMvc.perform(post("/api/v1/d/suspects")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "entity_id", 1, "risk_score", 70, "jurisdiction", "上海", "classification", 3))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("FORBIDDEN"));
+    }
+
+    @Test
+    void createSuspectWithinScopeSucceedsAndAuditsTokenSubject() throws Exception {
+        String token = login("customs01");
+        mockMvc.perform(post("/api/v1/d/suspects")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "entity_id", 1, "risk_score", 70, "risk_factors", List.of("测试新增")))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.jurisdiction").value("宁波"))
+                .andExpect(jsonPath("$.classification").value(3));
+
+        List<AuditLog> audit = auditLogMapper.selectList(new LambdaQueryWrapper<AuditLog>()
+                .eq(AuditLog::getOp, "SUSPECT_CREATE")
+                .eq(AuditLog::getOperator, "customs01"));
+        assertThat(audit).isNotEmpty();
+    }
+
+    @Test
+    void detectionRunsAreFilteredBySubject() throws Exception {
+        String customs = login("customs01");
+        // 海关业务人员可见本人在种子数据中的检测运行
+        mockMvc.perform(get("/api/v1/d/detection-runs").header("Authorization", "Bearer " + customs))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0]").exists());
+
+        // 算法工程师非全辖区，且未发起过检测运行，应看不到他人运行
+        String algo = login("algo01");
+        mockMvc.perform(get("/api/v1/d/detection-runs").header("Authorization", "Bearer " + algo))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0]").doesNotExist());
+    }
+
     private String login(String username) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
