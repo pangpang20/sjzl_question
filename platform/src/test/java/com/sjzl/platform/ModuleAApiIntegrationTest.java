@@ -172,7 +172,6 @@ class ModuleAApiIntegrationTest {
     private HttpEntity<Map<String, Object>> jsonEntity(Map<String, Object> body) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.add("X-Operator", "it-test");
         return new HttpEntity<>(body, headers);
     }
 }

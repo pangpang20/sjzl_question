@@ -42,6 +42,8 @@ export interface IngestJob {
   blocked?: boolean | null
   block_reason?: string | null
   errors?: IngestRowError[]
+  /** 错误采样是否被截断：true 时 errors 仅为样本，完整失败行以平台 failed_line_nos 为准。 */
+  errors_truncated?: boolean | null
   created_at?: string | null
   finished_at?: string | null
 }
@@ -53,6 +55,263 @@ export interface IngestRunRequest {
   content?: string
   mapping_version?: string
   strict?: boolean
+}
+
+/** ------------------------------ 认证与会话 ------------------------------ */
+
+export interface MenuNode {
+  key: string
+  label: string
+  path: string
+  icon: string
+  children: MenuNode[]
+}
+
+export interface UserView {
+  username: string
+  display_name: string
+  role: string
+  role_label: string
+  department: string
+  jurisdiction: string
+  max_classification: number
+  time_window_days: number
+  all_jurisdictions: boolean
+}
+
+export interface LoginResponse {
+  token: string
+  user: UserView
+  permissions: string[]
+  menus: MenuNode[]
+}
+
+export interface MeResponse {
+  user: UserView
+  permissions: string[]
+  menus: MenuNode[]
+}
+
+/** ------------------------------ 模块 A ------------------------------ */
+
+export interface QualityReport {
+  id: number
+  source_sys: string
+  batch_ref: string
+  null_rate: number
+  duplicate_rate: number
+  total_rows: number
+  status: string
+  issues: string[]
+  jurisdiction: string
+  classification: number
+  created_at: string
+}
+
+export interface ClassificationRule {
+  id: number
+  field: string
+  category: string
+  level: number
+  strategy: string
+  updated_at: string
+}
+
+/** ------------------------------ 模块 B ------------------------------ */
+
+export interface PprlBatch {
+  id: number
+  name: string
+  block_keys: string
+  bf_qgram: number
+  bf_hash_count: number
+  epsilon: number
+  status: string
+  candidate_pairs: number
+  matched_pairs: number
+  match_rate: number
+  created_at: string
+  finished_at: string | null
+}
+
+/** ------------------------------ 模块 C ------------------------------ */
+
+export interface CandidatePair {
+  id: number
+  left_entity_id: number
+  right_entity_id: number
+  left_name: string
+  right_name: string
+  similarity: number
+  decision: string
+  basis: string
+  created_at: string
+}
+
+export interface WeakLabel {
+  id: number
+  name: string
+  rule: string
+  coverage: number
+  accuracy: number
+  weight: number
+  enabled: boolean
+}
+
+export interface ErMetrics {
+  text_baseline_f1: number
+  gnn_f1: number
+  delta_pp: number
+  precision: number
+  recall: number
+  dataset: string
+  pending_verification: boolean
+  note: string
+}
+
+/** ------------------------------ 模块 D ------------------------------ */
+
+export interface PriceAnomaly {
+  id: number
+  entity_id: number
+  entity_name: string
+  hs_code: string
+  declared_price: string
+  benchmark_price: string
+  deviation_pct: number
+  severity: string
+  jurisdiction: string
+  classification: number
+  created_at: string
+  status: string
+  masked_fields?: string[]
+}
+
+export interface ThreeFlow {
+  id: number
+  entity_id: number
+  entity_name: string
+  customs_value: string
+  forex_value: string
+  refund_value: string
+  deviation_pct: number
+  conclusion: string
+  jurisdiction: string
+  classification: number
+  created_at: string
+  status: string
+  masked_fields?: string[]
+}
+
+export interface Suspect {
+  id: number
+  entity_id: number
+  entity_name: string
+  risk_score: number
+  risk_factors: string[]
+  status: string
+  jurisdiction: string
+  classification: number
+  created_at: string
+  reviewed_by?: string | null
+  review_note?: string | null
+  reviewed_at?: string | null
+  masked_fields?: string[]
+}
+
+export interface ReviewFeedback {
+  id: number
+  suspect_id: number
+  decision: string
+  note: string
+  reviewer: string
+  created_at: string
+}
+
+export interface DetectionRun {
+  id: number
+  scope: string
+  price_anomalies: number
+  three_flow_breaches: number
+  suspects: number
+  created_at: string
+  operator: string
+}
+
+export interface ModuleDSummary {
+  suspects: number
+  pending_review: number
+  confirmed: number
+  excluded: number
+  high_risk: number
+  price_anomalies: number
+  three_flow_breaches: number
+  risk_distribution: Record<string, number>
+  by_jurisdiction: Record<string, number>
+}
+
+/** ------------------------------ 模块 E ------------------------------ */
+
+export interface EntityView {
+  id: number
+  name: string
+  uscc: string
+  legal_rep: string
+  phone: string
+  address: string
+  jurisdiction: string
+  industry: string
+  classification: number
+  status: string
+  created_at: string
+  masked_fields?: string[]
+}
+
+export interface ReleaseTask {
+  id: number
+  title: string
+  scope: string
+  policy_fields: string[]
+  status: string
+  jurisdiction: string
+  classification: number
+  created_at: string
+  approved_by?: string | null
+  approved_at?: string | null
+  masked_fields?: string[]
+}
+
+export interface AuditLog {
+  id: number
+  op: string
+  operator: string
+  target: string
+  dp_epsilon?: number | null
+  detail: string
+  createdAt: string
+}
+
+export interface GraphNode {
+  id: string
+  name: string
+  category: string
+  value: number
+}
+
+export interface GraphEdge {
+  source: string
+  target: string
+  label: string
+}
+
+export interface ProfilePayload {
+  entity: EntityView
+  suspects: Suspect[]
+  price_anomalies: PriceAnomaly[]
+  three_flows: ThreeFlow[]
+  risk: { score: number; level: string; factors: string[] }
+  graph: { nodes: GraphNode[]; edges: GraphEdge[] }
+  timeline: { time: string; type: string; title: string }[]
 }
 
 /** 数据源展示名（PRD §8）。 */
@@ -71,4 +330,19 @@ export const STATUS_LABELS: Record<string, string> = {
   PARTIAL: '部分失败',
   BLOCKED: '已阻断',
   FAILED: '失败'
+}
+
+/** 字段敏感级别（列级权限；与后端 Sensitivity 一致）。 */
+export const FIELD_LEVELS: Record<string, number> = {
+  name: 1,
+  uscc: 2,
+  address: 2,
+  amount: 3,
+  declared_price: 3,
+  benchmark_price: 3,
+  customs_value: 3,
+  forex_value: 3,
+  refund_value: 3,
+  legal_rep: 3,
+  phone: 4
 }

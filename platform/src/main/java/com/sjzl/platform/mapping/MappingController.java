@@ -3,6 +3,8 @@ package com.sjzl.platform.mapping;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import com.sjzl.platform.ingest.entity.FieldMappingDoc;
+import com.sjzl.platform.security.RequiresPermission;
+import com.sjzl.platform.security.UserContext;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
@@ -12,7 +14,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -30,21 +31,23 @@ public class MappingController {
     }
 
     @PostMapping("/validate")
+    @RequiresPermission("a:update")
     public Map<String, Object> validate(
-            @Valid @RequestBody MappingValidationBody body,
-            @RequestHeader(value = "X-Operator", defaultValue = "anonymous") String operator) {
-        return mappingService.validate(body.mapping(), operator);
+            @Valid @RequestBody MappingValidationBody body) {
+        return mappingService.validate(body.mapping(), UserContext.operatorName());
     }
 
     @PutMapping("/{sourceSys}")
+    @RequiresPermission("a:update")
     public ResponseEntity<FieldMappingDoc> save(
             @PathVariable("sourceSys") String sourceSys,
-            @RequestBody Map<String, Object> mapping,
-            @RequestHeader(value = "X-Operator", defaultValue = "anonymous") String operator) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(mappingService.save(sourceSys, mapping, operator));
+            @RequestBody Map<String, Object> mapping) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(mappingService.save(sourceSys, mapping, UserContext.operatorName()));
     }
 
     @GetMapping("/{sourceSys}")
+    @RequiresPermission("a:read")
     public FieldMappingDoc latest(@PathVariable("sourceSys") String sourceSys) {
         return mappingService.latest(sourceSys);
     }

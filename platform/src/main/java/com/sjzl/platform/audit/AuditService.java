@@ -46,13 +46,19 @@ public class AuditService {
         return entry;
     }
 
-    public List<AuditLog> query(String op, String operator, int limit) {
+    public List<AuditLog> query(String op, String operator, LocalDateTime from, LocalDateTime to, int limit) {
         LambdaQueryWrapper<AuditLog> wrapper = new LambdaQueryWrapper<>();
         if (op != null && !op.isBlank()) {
             wrapper.eq(AuditLog::getOp, op);
         }
         if (operator != null && !operator.isBlank()) {
             wrapper.eq(AuditLog::getOperator, operator);
+        }
+        if (from != null) {
+            wrapper.ge(AuditLog::getCreatedAt, from);
+        }
+        if (to != null) {
+            wrapper.le(AuditLog::getCreatedAt, to);
         }
         wrapper.orderByDesc(AuditLog::getId).last("limit " + Math.max(1, Math.min(limit, 500)));
         return auditLogMapper.selectList(wrapper);

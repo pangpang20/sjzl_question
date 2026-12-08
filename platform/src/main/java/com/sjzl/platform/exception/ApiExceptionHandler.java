@@ -35,6 +35,18 @@ public class ApiExceptionHandler {
                 .body(new ApiError("BAD_REQUEST", exception.getMessage(), null));
     }
 
+    @ExceptionHandler(com.sjzl.platform.security.UnauthorizedException.class)
+    public ResponseEntity<ApiError> handleUnauthorized(com.sjzl.platform.security.UnauthorizedException exception) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(ApiError.of("UNAUTHORIZED", exception.getMessage()));
+    }
+
+    @ExceptionHandler(com.sjzl.platform.security.ForbiddenException.class)
+    public ResponseEntity<ApiError> handleForbidden(com.sjzl.platform.security.ForbiddenException exception) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ApiError.of("FORBIDDEN", exception.getMessage()));
+    }
+
     @ExceptionHandler(NotFoundException.class)
     public ResponseEntity<ApiError> handleNotFound(NotFoundException exception) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)

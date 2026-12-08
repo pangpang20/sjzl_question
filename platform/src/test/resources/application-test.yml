@@ -12,6 +12,9 @@ spring:
       schema-locations: classpath:schema-h2.sql
 
 sjzl:
+  security:
+    # 既有模块 A 集成测试不携带令牌：测试 profile 关闸；鉴权测试自行开闸
+    enabled: false
   algo:
     base-url: http://localhost:1
     connect-timeout-ms: 500
