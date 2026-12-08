@@ -42,6 +42,8 @@ export interface IngestJob {
   blocked?: boolean | null
   block_reason?: string | null
   errors?: IngestRowError[]
+  /** 错误采样是否被截断：true 时 errors 仅为样本，完整失败行以平台 failed_line_nos 为准。 */
+  errors_truncated?: boolean | null
   created_at?: string | null
   finished_at?: string | null
 }
