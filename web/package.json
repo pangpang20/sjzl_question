@@ -12,7 +12,11 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "vue": "^3.4.21"
+    "@element-plus/icons-vue": "^2.3.2",
+    "echarts": "^5.6.0",
+    "element-plus": "^2.14.9",
+    "vue": "^3.4.21",
+    "vue-router": "^4.6.5"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
