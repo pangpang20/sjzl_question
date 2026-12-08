@@ -30,6 +30,8 @@ npm-debug.log*
 .skills/**/references/
 .skills/**/scripts/
 .skills/**/templates/
+# 平台注入的官方技能包（非项目技能，运行时物化产物）
+.skills/coding-cli/
 
 # 数据（敏感 / 大文件，不提交）
 data/raw/
