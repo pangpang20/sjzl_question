@@ -175,6 +175,85 @@ class SampleApiTest {
         assertThat(run.get("actual").get("chain_fallback").asBoolean()).isTrue();
     }
 
+    @Test
+    void chainContextIsIsolatedPerPrincipal() throws Exception {
+        // 主体 A（分析师）在共享 chain_id 上写入自己的 handoff
+        String analystToken = login("analyst01");
+        String chainId = CHAIN + "-shared";
+        JsonNode analystRun = runStep(analystToken, "a", "quality-report", chainId);
+        assertThat(analystRun.get("chain").has("ingest_batch_ref")).isTrue();
+
+        // 主体 B（海关）复用同一 chain_id：不得读到他方 handoff，也不回显他方记录 ID
+        String customsToken = login("customs01");
+        JsonNode customsRun = runStep(customsToken, "d", "price-anomalies", chainId);
+        assertThat(customsRun.get("chain").has("ingest_batch_ref"))
+                .as("不同主体复用 chain_id 不得继承对方链路上下文")
+                .isFalse();
+        assertThat(customsRun.get("chain").has("price_anomaly_id")).isTrue();
+
+        // 主体 A 再读同一 chain_id，仍只看到自己的上下文（未被主体 B 覆盖）
+        JsonNode analystAgain = runStep(analystToken, "a", "classification", chainId);
+        assertThat(analystAgain.get("chain").get("ingest_batch_ref").asText()).isEqualTo("ingest-2026-0412");
+        assertThat(analystAgain.get("chain").has("price_anomaly_id")).isFalse();
+    }
+
+    @Test
+    void restrictedAlgorithmSubjectRunsSampleStepsWithoutServerError() throws Exception {
+        // algo01：算法工程师 / 深圳辖区 / 分级上限 2，属辖区与分级双重受限主体
+        String token = login("algo01");
+        String chainId = CHAIN + "-algo";
+
+        // A：深圳范围内无 customs_declaration 质检报告，应回退到可见批次并标注，而不是 500
+        JsonNode a = runStep(token, "a", "quality-report", chainId);
+        assertThat(a.get("actual").get("chain_fallback").asBoolean())
+                .as("辖区受限主体无对应源系统报告时应回退到可见批次")
+                .isTrue();
+        assertThat(a.get("actual").get("source_sys").asText()).isNotBlank();
+        assertThat(a.get("actual").get("batch_ref").asText()).isNotBlank();
+
+        // B/C：仍能继续读取批次与候选对
+        JsonNode b = runStep(token, "b", "batch-params", chainId);
+        assertThat(b.get("actual").get("batch_id").asLong()).isEqualTo(701L);
+        JsonNode c = runStep(token, "c", "candidate-pairs", chainId);
+        assertThat(c.get("actual").get("total").asInt()).isGreaterThan(0);
+
+        // D：algo01 在可见数据范围内没有价格异常记录，应返回语义化 422，而不是 500
+        mockMvc.perform(post("/api/v1/samples/d/steps/price-anomalies/run")
+                        .param("chain_id", chainId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error").value("SAMPLE_DATA_UNAVAILABLE"));
+
+        // E：上游实体不可见时回退到 algo01 可见的深圳企业，不得 403/500
+        JsonNode e = runStep(token, "e", "risk-profile", chainId);
+        assertThat(e.get("actual").get("chain_fallback").asBoolean()).isTrue();
+        assertThat(e.get("actual").get("entity_id").asLong()).isIn(8L, 12L);
+    }
+
+    @Test
+    void restrictedCustomsSubjectRunsFullChainWithDeclaredFallbacks() throws Exception {
+        // customs01：海关业务人员 / 宁波辖区 / 分级上限 3，A/D/E 可用但看不到深圳上游实体
+        String token = login("customs01");
+        String chainId = CHAIN + "-customs";
+
+        JsonNode a = runStep(token, "a", "quality-report", chainId);
+        assertThat(a.get("actual").get("chain_fallback").asBoolean()).isFalse();
+
+        JsonNode price = runStep(token, "d", "price-anomalies", chainId);
+        assertThat(price.get("actual").get("chain_fallback").asBoolean())
+                .as("跨辖区上游实体不可见时应回退到可见记录并标注")
+                .isTrue();
+
+        JsonNode suspects = runStep(token, "d", "suspects", chainId);
+        assertThat(suspects.get("actual").get("entity_id").asLong())
+                .as("嫌疑步骤应沿用价格异常步骤实际使用的（回退）实体")
+                .isEqualTo(price.get("actual").get("entity_id").asLong());
+        assertThat(suspects.get("actual").get("total").asInt()).isGreaterThan(0);
+
+        JsonNode profile = runStep(token, "e", "risk-profile", chainId);
+        assertThat(profile.get("actual").get("entity_id").asLong()).isGreaterThan(0L);
+    }
+
     private JsonNode listModules(String token) throws Exception {
         MvcResult result = mockMvc.perform(get("/api/v1/samples").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
