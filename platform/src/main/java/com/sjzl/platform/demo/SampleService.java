@@ -82,7 +82,7 @@ public class SampleService {
         auditService.record("SAMPLE_STEP_RUN", user.username(), "sample=" + module.key() + "/" + step.key(), null,
                 SampleStepHandlers.data("chain_id", effectiveChainId, "matched", matched, "step_index", step.index()));
 
-        Optional<SampleCatalog.Step> following = followingStep(module, step);
+        Optional<SampleCatalog.Step> following = followingStep(module, step, user);
         return new SampleViews.SampleStepRunView(effectiveChainId, module.key(), step.index(), step.key(),
                 step.title(), step.input(), step.expected(), execution.actual(), matched, chain,
                 following.map(SampleCatalog.Step::key).orElse(null),
@@ -90,13 +90,37 @@ public class SampleService {
                 LocalDateTime.now());
     }
 
-    /** 下一步：本模块内下一项步骤优先，否则跳到下一模块的首步；链路终点返回空。 */
-    private Optional<SampleCatalog.Step> followingStep(SampleCatalog.Module module, SampleCatalog.Step step) {
+    /**
+     * 下一步：本模块内下一项步骤优先，否则跳到当前主体可读的下一模块首步；链路终点返回空。
+     *
+     * <p>跨模块时必须按 {@link PermissionEvaluator#allows} 过滤：只读权限不足的模块会被跳过，
+     * 避免把主体引导到无权访问的路由（如无 b:read 的主体不再从 A 跳到 B）。</p>
+     */
+    private Optional<SampleCatalog.Step> followingStep(SampleCatalog.Module module, SampleCatalog.Step step,
+                                                       UserPrincipal user) {
         int index = module.steps().indexOf(step);
         if (index >= 0 && index + 1 < module.steps().size()) {
             return Optional.of(module.steps().get(index + 1));
         }
-        return SampleCatalog.nextModule(module.key()).map(next -> next.steps().get(0));
+        return nextAccessibleModule(module.key(), user).map(next -> next.steps().get(0));
+    }
+
+    private Optional<SampleCatalog.Module> nextAccessibleModule(String moduleKey, UserPrincipal user) {
+        List<SampleCatalog.Module> modules = SampleCatalog.modules();
+        int pos = -1;
+        for (int i = 0; i < modules.size(); i++) {
+            if (modules.get(i).key().equals(moduleKey)) {
+                pos = i;
+                break;
+            }
+        }
+        for (int i = pos + 1; i < modules.size(); i++) {
+            SampleCatalog.Module next = modules.get(i);
+            if (evaluator.allows(user, next.permission())) {
+                return Optional.of(next);
+            }
+        }
+        return Optional.empty();
     }
 
     private static String resolveChainId(String chainId) {
