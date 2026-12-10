@@ -1,6 +1,7 @@
 package com.sjzl.platform.demo;
 
 import com.sjzl.platform.exception.NotFoundException;
+import com.sjzl.platform.exception.SampleDataUnavailableException;
 import com.sjzl.platform.security.ForbiddenException;
 import com.sjzl.platform.security.UserPrincipal;
 import org.slf4j.Logger;
@@ -67,14 +68,21 @@ public class SampleStepHandlers {
 
     private Execution qualityReport(SampleCatalog.Step step, UserPrincipal user) {
         String sourceSys = String.valueOf(step.input().getOrDefault("source_sys", "customs_declaration"));
-        List<Views.QualityReportView> reports = moduleA.qualityReports(user, null, sourceSys);
-        if (reports.isEmpty()) {
-            throw new IllegalStateException("当前主体的数据范围内没有 " + sourceSys + " 样例质量报告");
+        String batchRef = text(step.input().get("batch_ref"));
+        String expectedStatus = text(step.input().get("status"));
+
+        Fallback fallback = Fallback.NONE;
+        Views.QualityReportView report = pickReport(moduleA.qualityReports(user, null, sourceSys), batchRef,
+                expectedStatus);
+        if (report == null) {
+            // 当前主体在该源系统范围内无可见记录（如辖区/分级受限）：回退到任意可见批次，避免兜底成 500
+            report = pickReport(moduleA.qualityReports(user, null, null), batchRef, expectedStatus);
+            if (report == null) {
+                throw new SampleDataUnavailableException("当前主体的数据范围内没有可用的质量报告样例");
+            }
+            fallback = new Fallback(true,
+                    "当前主体在 " + sourceSys + " 范围内没有样例质量报告，回退到可见批次 " + report.batchRef());
         }
-        Views.QualityReportView report = reports.stream()
-                .filter(candidate -> "通过".equals(candidate.status()))
-                .findFirst()
-                .orElse(reports.get(0));
         Map<String, Object> actual = data(
                 "report_id", report.id(),
                 "source_sys", report.sourceSys(),
@@ -84,10 +92,30 @@ public class SampleStepHandlers {
                 "null_rate", report.nullRate(),
                 "duplicate_rate", report.duplicateRate(),
                 "jurisdiction", report.jurisdiction(),
-                "chain_fallback", false);
+                "chain_fallback", fallback.used(),
+                "fallback_reason", fallback.reason());
         Map<String, Object> handoff = data("ingest_batch_ref", report.batchRef(),
                 "ingest_source_sys", report.sourceSys());
         return new Execution(actual, handoff);
+    }
+
+    /** 按样例的 batch_ref / status 优先选取质检报告，均不匹配时退回通过结论或首条可见记录。 */
+    private static Views.QualityReportView pickReport(List<Views.QualityReportView> candidates,
+                                                      String batchRef, String expectedStatus) {
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        return candidates.stream()
+                .filter(report -> batchRef == null || batchRef.equals(report.batchRef()))
+                .filter(report -> expectedStatus == null || expectedStatus.equals(report.status()))
+                .findFirst()
+                .orElseGet(() -> candidates.stream()
+                        .filter(report -> batchRef == null || batchRef.equals(report.batchRef()))
+                        .findFirst()
+                        .orElseGet(() -> candidates.stream()
+                                .filter(report -> "通过".equals(report.status()))
+                                .findFirst()
+                                .orElse(candidates.get(0))));
     }
 
     private Execution classification(SampleCatalog.Step step, UserPrincipal user) {
@@ -146,7 +174,7 @@ public class SampleStepHandlers {
     private Views.PprlBatchView selectedBatch() {
         List<Views.PprlBatchView> batches = moduleB.batches();
         if (batches.isEmpty()) {
-            throw new IllegalStateException("演示存储中没有 PPRL 样例批次");
+            throw new SampleDataUnavailableException("演示存储中没有 PPRL 样例批次");
         }
         return batches.stream()
                 .filter(batch -> "SUCCEEDED".equals(batch.status()))
@@ -179,9 +207,15 @@ public class SampleStepHandlers {
     private Execution candidatePairs(SampleCatalog.Step step) {
         String decision = String.valueOf(step.input().getOrDefault("decision", "MATCH"));
         BigDecimal minSimilarity = decimal(step.input().get("min_similarity"));
+        Fallback fallback = Fallback.NONE;
         List<Views.CandidatePairView> pairs = moduleC.pairs(decision, minSimilarity);
         if (pairs.isEmpty()) {
-            throw new IllegalStateException("演示存储中没有候选对样例记录");
+            // 当前判定/相似度条件下没有候选对：回退到候选对池并显式标注，避免兜底成 500
+            pairs = moduleC.pairs(null, null);
+            if (pairs.isEmpty()) {
+                throw new SampleDataUnavailableException("演示存储中没有候选对样例记录");
+            }
+            fallback = new Fallback(true, "当前判定/相似度条件下没有候选对，回退到可见候选对池");
         }
         Views.CandidatePairView top = pairs.get(0);
         long matchCount = pairs.stream().filter(pair -> "MATCH".equals(pair.decision())).count();
@@ -196,7 +230,8 @@ public class SampleStepHandlers {
                 "top_similarity", top.similarity(),
                 "top_decision", top.decision(),
                 "top_basis", top.basis(),
-                "chain_fallback", false);
+                "chain_fallback", fallback.used(),
+                "fallback_reason", fallback.reason());
         Map<String, Object> handoff = data("candidate_pair_id", top.id(),
                 "candidate_left_entity_id", top.leftEntityId(),
                 "candidate_right_entity_id", top.rightEntityId(),
@@ -207,7 +242,7 @@ public class SampleStepHandlers {
     private Execution weakLabels() {
         List<Views.WeakLabelView> labels = moduleC.weakLabels();
         if (labels.isEmpty()) {
-            throw new IllegalStateException("演示存储中没有弱监督标签函数");
+            throw new SampleDataUnavailableException("演示存储中没有弱监督标签函数");
         }
         Views.WeakLabelView top = labels.get(0);
         long enabled = labels.stream().filter(Views.WeakLabelView::enabled).count();
@@ -225,18 +260,23 @@ public class SampleStepHandlers {
     // ------------------------------------------------------------------ D 套退税识别
 
     private Execution priceAnomalies(SampleCatalog.Step step, Map<String, Object> chain, UserPrincipal user) {
+        boolean chained = chain.containsKey("candidate_left_entity_id");
         long entityId = asLong(chain.get("candidate_left_entity_id"), DEFAULT_ENTITY_ID);
+        Fallback fallback = chained ? Fallback.NONE
+                : new Fallback(true, "链路缺少上游实体：使用样例种子实体 " + DEFAULT_ENTITY_ID);
         String severity = text(step.input().get("severity"));
         List<Views.PriceAnomalyView> rows = filterByEntity(
                 moduleD.priceAnomalies(user, severity, null, null), entityId);
         if (rows.isEmpty() && severity != null) {
             rows = filterByEntity(moduleD.priceAnomalies(user, null, null, null), entityId);
+            if (!rows.isEmpty()) {
+                fallback = new Fallback(true, "当前主体可见范围内没有该严重度的记录，回退到同实体其他严重度");
+            }
         }
-        Fallback fallback = Fallback.NONE;
         if (rows.isEmpty()) {
             List<Views.PriceAnomalyView> visible = moduleD.priceAnomalies(user, null, null, null);
             if (visible.isEmpty()) {
-                throw new IllegalStateException("当前主体的数据范围内没有价格异常样例记录");
+                throw new SampleDataUnavailableException("当前主体的数据范围内没有价格异常样例记录");
             }
             rows = List.of(visible.get(0));
             entityId = rows.get(0).entityId();
@@ -261,18 +301,24 @@ public class SampleStepHandlers {
 
     private Execution suspects(SampleCatalog.Step step, Map<String, Object> chain, UserPrincipal user) {
         // 优先沿用上一步实际使用的实体（考虑回退后的实体），再退回 C 的候选对实体
+        boolean chained = chain.containsKey("price_anomaly_entity_id")
+                || chain.containsKey("candidate_left_entity_id");
         long entityId = asLong(chain.get("price_anomaly_entity_id"),
                 asLong(chain.get("candidate_left_entity_id"), DEFAULT_ENTITY_ID));
+        Fallback fallback = chained ? Fallback.NONE
+                : new Fallback(true, "链路缺少上游实体：使用样例种子实体 " + DEFAULT_ENTITY_ID);
         Integer riskMin = integer(step.input().get("risk_min"));
         List<Views.SuspectView> rows = filterSuspects(moduleD.suspects(user, null, riskMin, null), entityId);
         if (rows.isEmpty() && riskMin != null) {
             rows = filterSuspects(moduleD.suspects(user, null, null, null), entityId);
+            if (!rows.isEmpty()) {
+                fallback = new Fallback(true, "当前主体可见范围内没有达到风险分下限的记录，回退到同实体全部记录");
+            }
         }
-        Fallback fallback = Fallback.NONE;
         if (rows.isEmpty()) {
             List<Views.SuspectView> visible = moduleD.suspects(user, null, null, null);
             if (visible.isEmpty()) {
-                throw new IllegalStateException("当前主体的数据范围内没有嫌疑样例记录");
+                throw new SampleDataUnavailableException("当前主体的数据范围内没有嫌疑样例记录");
             }
             rows = List.of(visible.get(0));
             entityId = rows.get(0).entityId();
@@ -344,7 +390,7 @@ public class SampleStepHandlers {
         } catch (NotFoundException | ForbiddenException exception) {
             List<Views.EntityView> entities = moduleE.entities(user);
             if (entities.isEmpty()) {
-                throw new IllegalStateException("当前主体的数据范围内没有企业样例记录");
+                throw new SampleDataUnavailableException("当前主体的数据范围内没有企业样例记录");
             }
             long fallbackEntityId = entities.get(0).id();
             log.info("样例画像回退：entity={} 不可见（{}），改用可见实体 {}", entityId, exception.getMessage(),
@@ -386,7 +432,17 @@ public class SampleStepHandlers {
             return new BigDecimal(left.toString()).compareTo(new BigDecimal(right.toString())) == 0;
         }
         if (expected instanceof List<?> left && actual instanceof List<?> right) {
-            return left.size() == right.size() && left.containsAll(right);
+            if (left.size() != right.size()) {
+                return false;
+            }
+            // 按多重集比较：元素重复分布不同（如 [a,a,b] vs [a,b,b]）不应判为一致
+            List<Object> remaining = new ArrayList<>(right);
+            for (Object item : left) {
+                if (!remaining.remove(item)) {
+                    return false;
+                }
+            }
+            return remaining.isEmpty();
         }
         return expected == null ? actual == null : expected.equals(actual);
     }

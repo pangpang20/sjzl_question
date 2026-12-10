@@ -53,6 +53,12 @@ public class ApiExceptionHandler {
                 .body(new ApiError("NOT_FOUND", exception.getMessage(), null));
     }
 
+    @ExceptionHandler(SampleDataUnavailableException.class)
+    public ResponseEntity<ApiError> handleSampleDataUnavailable(SampleDataUnavailableException exception) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
+                .body(ApiError.of("SAMPLE_DATA_UNAVAILABLE", exception.getMessage()));
+    }
+
     @ExceptionHandler(AlgoUnavailableException.class)
     public ResponseEntity<ApiError> handleAlgoUnavailable(AlgoUnavailableException exception) {
         log.warn("算法层不可用: {}", exception.getMessage());

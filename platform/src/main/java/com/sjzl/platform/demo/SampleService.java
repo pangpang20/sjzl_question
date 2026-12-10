@@ -17,8 +17,12 @@ import java.util.UUID;
  *
  * <p>真实取数在 {@link SampleStepHandlers}，本类只负责编排与权限：</p>
  * <ul>
- *   <li>样例全部只读，不写业务存储，重复执行结果稳定；链路上下文单独存 {@link SampleChainStore}。</li>
- *   <li>真实结果以当前登录主体执行，行级（辖区/分级/时间窗）与列级脱敏照常生效，样例不绕过权限。</li>
+ *   <li>样例全部只读，不写业务存储，重复执行结果稳定；链路上下文单独存 {@link SampleChainStore}，
+ *       并按「登录主体 + chain_id」隔离，不同主体复用同一 chain_id 不会共享或回显对方的记录 ID。</li>
+ *   <li>A/D/E 步骤沿用既有行级（辖区/分级/时间窗）与列级脱敏；B/C 沿用基线模块本身的口径
+ *       （演示数据不做行级过滤），样例不额外绕过权限。</li>
+ *   <li>当前主体可见范围内没有样例记录时，A/B/C 回退到可见记录并标注 chain_fallback，
+ *       完全无可见记录时返回 422（SAMPLE_DATA_UNAVAILABLE），不再兜底成 500。</li>
  *   <li>模块访问沿用既有 {@link PermissionEvaluator} 的 `module:read` 判定，不新增权限项。</li>
  * </ul>
  */
@@ -70,9 +74,9 @@ public class SampleService {
         evaluator.require(user, module.permission());
 
         String effectiveChainId = resolveChainId(chainId);
-        Map<String, Object> upstream = chainStore.snapshot(effectiveChainId);
+        Map<String, Object> upstream = chainStore.snapshot(user.username(), effectiveChainId);
         SampleStepHandlers.Execution execution = stepHandlers.execute(step, upstream, user);
-        Map<String, Object> chain = chainStore.merge(effectiveChainId, execution.handoff());
+        Map<String, Object> chain = chainStore.merge(user.username(), effectiveChainId, execution.handoff());
         boolean matched = SampleStepHandlers.matches(step.expected(), execution.actual());
 
         auditService.record("SAMPLE_STEP_RUN", user.username(), "sample=" + module.key() + "/" + step.key(), null,
