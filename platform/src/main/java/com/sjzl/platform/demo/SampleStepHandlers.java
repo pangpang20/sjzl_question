@@ -53,8 +53,8 @@ public class SampleStepHandlers {
             case "a/quality-report" -> qualityReport(step, user);
             case "a/classification" -> classification(step, user);
             case "b/batch-params" -> batchParams(chain);
-            case "b/batch-result" -> batchResult();
-            case "c/candidate-pairs" -> candidatePairs(step);
+            case "b/batch-result" -> batchResult(chain);
+            case "c/candidate-pairs" -> candidatePairs(step, chain);
             case "c/weak-labels" -> weakLabels();
             case "d/price-anomalies" -> priceAnomalies(step, chain, user);
             case "d/suspects" -> suspects(step, chain, user);
@@ -141,33 +141,75 @@ public class SampleStepHandlers {
     // ------------------------------------------------------------------ B PPRL
 
     private Execution batchParams(Map<String, Object> chain) {
-        Views.PprlBatchView batch = selectedBatch();
+        String ingestBatchRef = text(chain.get("ingest_batch_ref"));
+        Fallback fallback = Fallback.NONE;
+        // 优先按 A 写入的接入批次引用选取对应 PPRL 批次，避免与上游链路脱节
+        Views.PprlBatchView batch = batchForIngestRef(ingestBatchRef);
+        if (batch == null) {
+            batch = selectedBatch();
+            if (ingestBatchRef != null) {
+                fallback = new Fallback(true, "上游接入批次 " + ingestBatchRef + " 没有对应 PPRL 批次，回退到最近成功批次");
+            }
+        }
         String activeBlockKeys = activeBlockKeys(batch.blockKeys(), stringList(chain.get("masked_fields")));
         Map<String, Object> actual = data(
                 "batch_id", batch.id(),
                 "name", batch.name(),
+                "ingest_batch_ref", batch.ingestBatchRef(),
                 "status", batch.status(),
                 "block_keys", batch.blockKeys(),
                 "active_block_keys", activeBlockKeys,
                 "bf_qgram", batch.bfQgram(),
                 "bf_hash_count", batch.bfHashCount(),
                 "epsilon", batch.epsilon(),
-                "chain_fallback", false);
+                "chain_fallback", fallback.used(),
+                "fallback_reason", fallback.reason());
         return new Execution(actual, data("pprl_batch_id", batch.id(), "pprl_block_keys", activeBlockKeys,
                 "pprl_source_block_keys", batch.blockKeys()));
     }
 
-    private Execution batchResult() {
-        Views.PprlBatchView batch = selectedBatch();
+    /** 按 A 的接入批次引用选择 PPRL 批次：优先成功批次，其次任意状态，无匹配返回 null。 */
+    private Views.PprlBatchView batchForIngestRef(String ingestBatchRef) {
+        if (ingestBatchRef == null) {
+            return null;
+        }
+        List<Views.PprlBatchView> matches = moduleB.batches().stream()
+                .filter(batch -> ingestBatchRef.equals(batch.ingestBatchRef()))
+                .toList();
+        return matches.stream()
+                .filter(batch -> "SUCCEEDED".equals(batch.status()))
+                .findFirst()
+                .orElse(matches.isEmpty() ? null : matches.get(0));
+    }
+
+    private Execution batchResult(Map<String, Object> chain) {
+        long chainedBatchId = asLong(chain.get("pprl_batch_id"), -1L);
+        Fallback fallback = Fallback.NONE;
+        // 按链路记录的批次读取结果，避免参数步骤与结果步骤各自选取「最新批次」而不一致
+        Views.PprlBatchView batch = batchById(chainedBatchId);
+        if (batch == null) {
+            batch = selectedBatch();
+            if (chainedBatchId > 0) {
+                fallback = new Fallback(true, "链路批次 " + chainedBatchId + " 不存在，回退到最近成功批次");
+            }
+        }
         Map<String, Object> actual = data(
                 "batch_id", batch.id(),
                 "status", batch.status(),
                 "candidate_pairs", batch.candidatePairs(),
                 "matched_pairs", batch.matchedPairs(),
                 "match_rate", batch.matchRate(),
-                "chain_fallback", false);
+                "chain_fallback", fallback.used(),
+                "fallback_reason", fallback.reason());
         return new Execution(actual, data("pprl_matched_pairs", batch.matchedPairs(),
                 "pprl_candidate_pairs", batch.candidatePairs(), "pprl_match_rate", batch.matchRate()));
+    }
+
+    private Views.PprlBatchView batchById(long id) {
+        if (id <= 0) {
+            return null;
+        }
+        return moduleB.batches().stream().filter(batch -> batch.id() == id).findFirst().orElse(null);
     }
 
     /** 样例批次：最近一次成功运行的 PPRL 批次（无成功批次时取最新批次）。 */
@@ -204,11 +246,30 @@ public class SampleStepHandlers {
 
     // ------------------------------------------------------------------ C 实体解析
 
-    private Execution candidatePairs(SampleCatalog.Step step) {
+    private Execution candidatePairs(SampleCatalog.Step step, Map<String, Object> chain) {
         String decision = String.valueOf(step.input().getOrDefault("decision", "MATCH"));
         BigDecimal minSimilarity = decimal(step.input().get("min_similarity"));
+        long pprlBatchId = asLong(chain.get("pprl_batch_id"), -1L);
         Fallback fallback = Fallback.NONE;
         List<Views.CandidatePairView> pairs = moduleC.pairs(decision, minSimilarity);
+        if (pprlBatchId > 0) {
+            // 优先取 B 链路批次下的候选对，保持 C 与上游 PPRL 批次一致
+            List<Views.CandidatePairView> batchPairs = pairs.stream()
+                    .filter(pair -> pair.pprlBatchId() == pprlBatchId)
+                    .toList();
+            if (!batchPairs.isEmpty()) {
+                pairs = batchPairs;
+            } else {
+                List<Views.CandidatePairView> batchPool = moduleC.pairs(null, null).stream()
+                        .filter(pair -> pair.pprlBatchId() == pprlBatchId)
+                        .toList();
+                if (!batchPool.isEmpty()) {
+                    pairs = batchPool;
+                    fallback = new Fallback(true,
+                            "当前判定/相似度条件下 PPRL 批次 " + pprlBatchId + " 无候选对，回退到该批次候选对池");
+                }
+            }
+        }
         if (pairs.isEmpty()) {
             // 当前判定/相似度条件下没有候选对：回退到候选对池并显式标注，避免兜底成 500
             pairs = moduleC.pairs(null, null);
@@ -222,9 +283,11 @@ public class SampleStepHandlers {
         Map<String, Object> actual = data(
                 "decision", decision,
                 "min_similarity", minSimilarity,
+                "pprl_batch_id", pprlBatchId,
                 "total", pairs.size(),
                 "match_count", matchCount,
                 "top_pair_id", top.id(),
+                "top_pprl_batch_id", top.pprlBatchId(),
                 "top_left_entity_id", top.leftEntityId(),
                 "top_right_entity_id", top.rightEntityId(),
                 "top_similarity", top.similarity(),

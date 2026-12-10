@@ -59,12 +59,14 @@ public final class Views {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record PprlBatchView(long id, String name, String blockKeys, int bfQgram, int bfHashCount,
                                 BigDecimal epsilon, String status, int candidatePairs, int matchedPairs,
-                                BigDecimal matchRate, LocalDateTime createdAt, LocalDateTime finishedAt) {
+                                BigDecimal matchRate, LocalDateTime createdAt, LocalDateTime finishedAt,
+                                String ingestBatchRef) {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record CandidatePairView(long id, long leftEntityId, long rightEntityId, String leftName, String rightName,
-                                    BigDecimal similarity, String decision, String basis, LocalDateTime createdAt) {
+                                    BigDecimal similarity, String decision, String basis, LocalDateTime createdAt,
+                                    long pprlBatchId) {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

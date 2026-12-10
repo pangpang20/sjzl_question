@@ -183,28 +183,30 @@ public class DemoStore {
                 now.minusDays(15)));
 
         put(pprlBatches, new Models.PprlBatch(701, "2026-W48 海关×税务", "name_prefix,region_code,industry_code",
-                3, 4096, new BigDecimal("1.5"), "SUCCEEDED", 1860, 742, now.minusDays(9), now.minusDays(9)));
+                3, 4096, new BigDecimal("1.5"), "SUCCEEDED", 1860, 742, now.minusDays(9), now.minusDays(9),
+                "ingest-2026-0412"));
         put(pprlBatches, new Models.PprlBatch(702, "2026-W47 海关×工商", "name_prefix,uscc_prefix",
-                3, 4096, new BigDecimal("2.0"), "SUCCEEDED", 2240, 1105, now.minusDays(16), now.minusDays(16)));
+                3, 4096, new BigDecimal("2.0"), "SUCCEEDED", 2240, 1105, now.minusDays(16), now.minusDays(16),
+                "ingest-2026-0402"));
         put(pprlBatches, new Models.PprlBatch(703, "2026-W49 试点批次（演示）", "name_prefix,region_code",
-                4, 8192, new BigDecimal("1.0"), "DRAFT", 0, 0, now.minusDays(2), null));
+                4, 8192, new BigDecimal("1.0"), "DRAFT", 0, 0, now.minusDays(2), null, null));
 
         put(candidatePairs, new Models.CandidatePair(801, 1, 4, "宁波海升进出口有限公司", "上海远洋供应链有限公司",
-                new BigDecimal("0.82"), "POSSIBLE", "法人关联 + 地址相似", now.minusDays(9)));
+                new BigDecimal("0.82"), "POSSIBLE", "法人关联 + 地址相似", now.minusDays(9), 701));
         put(candidatePairs, new Models.CandidatePair(802, 2, 7, "宁波甬泰贸易有限公司", "上海浦江电子科技有限公司",
-                new BigDecimal("0.31"), "UNMATCHED", "名称相似度低", now.minusDays(9)));
+                new BigDecimal("0.31"), "UNMATCHED", "名称相似度低", now.minusDays(9), 702));
         put(candidatePairs, new Models.CandidatePair(803, 3, 8, "宁波裕丰精密制造有限公司", "深圳湾创联供应链有限公司",
-                new BigDecimal("0.44"), "UNMATCHED", "行业码不一致", now.minusDays(9)));
+                new BigDecimal("0.44"), "UNMATCHED", "行业码不一致", now.minusDays(9), 702));
         put(candidatePairs, new Models.CandidatePair(804, 5, 8, "深圳前海速达贸易有限公司", "深圳湾创联供应链有限公司",
-                new BigDecimal("0.91"), "MATCH", "同法人 + 同地址 + 名称高相似", now.minusDays(9)));
+                new BigDecimal("0.91"), "MATCH", "同法人 + 同地址 + 名称高相似", now.minusDays(9), 701));
         put(candidatePairs, new Models.CandidatePair(805, 6, 10, "杭州丝绸进出口有限公司", "杭州云栖跨境电商有限公司",
-                new BigDecimal("0.67"), "POSSIBLE", "同辖区 + 供应链关系", now.minusDays(9)));
+                new BigDecimal("0.67"), "POSSIBLE", "同辖区 + 供应链关系", now.minusDays(9), 702));
         put(candidatePairs, new Models.CandidatePair(806, 9, 12, "宁波东港物流有限公司", "深圳金鹏报关服务有限公司",
-                new BigDecimal("0.38"), "UNMATCHED", "无共同属性", now.minusDays(9)));
+                new BigDecimal("0.38"), "UNMATCHED", "无共同属性", now.minusDays(9), 702));
         put(candidatePairs, new Models.CandidatePair(807, 1, 2, "宁波海升进出口有限公司", "宁波甬泰贸易有限公司",
-                new BigDecimal("0.73"), "POSSIBLE", "同辖区 + 法人同姓", now.minusDays(9)));
+                new BigDecimal("0.73"), "POSSIBLE", "同辖区 + 法人同姓", now.minusDays(9), 701));
         put(candidatePairs, new Models.CandidatePair(808, 4, 11, "上海远洋供应链有限公司", "上海嘉禾纺织有限公司",
-                new BigDecimal("0.29"), "UNMATCHED", "行业码不一致", now.minusDays(9)));
+                new BigDecimal("0.29"), "UNMATCHED", "行业码不一致", now.minusDays(9), 702));
 
         put(weakLabels, new Models.WeakLabel(901, "USCC 完全相等", "uscc_a == uscc_b", new BigDecimal("0.42"),
                 new BigDecimal("0.98"), new BigDecimal("1.0"), true));
