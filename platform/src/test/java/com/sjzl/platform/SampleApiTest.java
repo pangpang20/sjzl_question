@@ -16,6 +16,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -110,6 +111,9 @@ class SampleApiTest {
                 assertThat(run.get("module").asText()).isEqualTo(module);
                 assertThat(run.get("step").asText()).isEqualTo(stepKey);
                 assertThat(run.get("expected").size()).isGreaterThan(0);
+                assertThat(run.get("matched").asBoolean())
+                        .as("expected 快照应与 analyst01 视角的真实结果一致: %s/%s", module, stepKey)
+                        .isTrue();
                 assertThat(run.get("actual").size()).isGreaterThan(0);
                 assertThat(run.get("executed_at").asText()).isNotBlank();
                 lastChain = run.get("chain");
@@ -165,7 +169,7 @@ class SampleApiTest {
         MvcResult result = mockMvc.perform(get("/api/v1/samples").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString());
+        return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
     private JsonNode moduleDetail(String token, String module) throws Exception {
@@ -173,7 +177,7 @@ class SampleApiTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString());
+        return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
     private JsonNode runStep(String token, String module, String step, String chainId) throws Exception {
@@ -182,7 +186,7 @@ class SampleApiTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString());
+        return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
     private String login(String username) throws Exception {
@@ -192,6 +196,6 @@ class SampleApiTest {
                                 Map.of("username", username, "password", DemoAccountStore.DEMO_PASSWORD))))
                 .andExpect(status().isOk())
                 .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString()).get("token").asText();
+        return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).get("token").asText();
     }
 }
