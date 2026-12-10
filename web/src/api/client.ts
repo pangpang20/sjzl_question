@@ -23,6 +23,9 @@ import type {
   QualityReport,
   ReleaseTask,
   ReviewFeedback,
+  SampleModuleDetail,
+  SampleModuleSummary,
+  SampleStepRun,
   Suspect,
   ThreeFlow,
   WeakLabel
@@ -187,6 +190,12 @@ export function createApi(baseUrl = '', fetcher: FetchLike = fetch, tokenProvide
     deleteRelease: (id: number) => del(`/api/v1/e/releases/${id}`),
     approveRelease: (id: number) => post<ReleaseTask>(`/api/v1/e/releases/${id}/approve`),
     eSummary: () => request<Record<string, number>>('/api/v1/e/summary'),
+
+    // 样例使用（A–E 端到端引导；数据与结果全部由后端返回）
+    listSamples: () => request<SampleModuleSummary[]>('/api/v1/samples'),
+    getSampleModule: (module: string) => request<SampleModuleDetail>(`/api/v1/samples/${module}`),
+    runSampleStep: (module: string, step: string, chainId?: string) =>
+      post<SampleStepRun>(`/api/v1/samples/${module}/steps/${step}/run?${query({ chain_id: chainId })}`),
 
     // 审计
     listAudit: (params: { op?: string; operator?: string; from?: string; to?: string; limit?: number } = {}) =>

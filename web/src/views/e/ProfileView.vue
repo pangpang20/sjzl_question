@@ -4,9 +4,11 @@ import { useRoute, useRouter } from 'vue-router'
 import * as echarts from 'echarts'
 import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
+import SampleGuide from '@/components/SampleGuide.vue'
 import MaskedCell from '@/components/MaskedCell.vue'
 import RiskTag from '@/components/RiskTag.vue'
 import { ApiError, createApi } from '@/api/client'
+import { SAMPLE_MODULE_ROUTES } from '@/samples/routes'
 import type { EntityView, ProfilePayload } from '@/types'
 
 const api = createApi()
@@ -117,6 +119,23 @@ function resize() {
   graphChart?.resize()
 }
 
+// 样例使用：把示例实体 ID 回填到既有画像选择器后走原有加载路径
+function sampleRoute(module: string): string {
+  return SAMPLE_MODULE_ROUTES[module]
+}
+
+function onSampleNavigate(target: { module: string; path: string }) {
+  router.push(target.path)
+}
+
+async function applySampleInput(input: Record<string, unknown>) {
+  if (typeof input.entity_id === 'number') {
+    entityId.value = input.entity_id
+    ElMessage.success('样例实体已选中，正在加载风险画像')
+    await loadProfile()
+  }
+}
+
 onMounted(async () => {
   await loadEntities()
   window.addEventListener('resize', resize)
@@ -139,6 +158,8 @@ onBeforeUnmount(() => {
         </el-select>
       </template>
     </PageHeader>
+
+    <SampleGuide module="e" :route-for="sampleRoute" @fill="applySampleInput" @navigate="onSampleNavigate" />
 
     <div v-loading="loading">
       <template v-if="profile">

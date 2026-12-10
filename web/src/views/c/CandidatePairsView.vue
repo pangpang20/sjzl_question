@@ -3,9 +3,11 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
+import SampleGuide from '@/components/SampleGuide.vue'
 import CrudTable from '@/components/CrudTable.vue'
 import { ApiError, createApi } from '@/api/client'
 import { hasPermission } from '@/auth/session'
+import { SAMPLE_MODULE_ROUTES } from '@/samples/routes'
 import type { CandidatePair } from '@/types'
 
 const api = createApi()
@@ -60,6 +62,24 @@ async function run() {
   }
 }
 
+// 样例使用：回填判定筛选条件后按原有加载路径查询，不改变列表操作方式
+function sampleRoute(module: string): string {
+  return SAMPLE_MODULE_ROUTES[module]
+}
+
+function onSampleNavigate(target: { module: string; path: string }) {
+  router.push(target.path)
+}
+
+async function applySampleInput(input: Record<string, unknown>) {
+  if (typeof input.decision === 'string') decision.value = input.decision
+  if (input.min_similarity !== undefined && input.min_similarity !== null) {
+    minSimilarity.value = Number(input.min_similarity)
+  }
+  ElMessage.success('样例筛选条件已填入')
+  await load()
+}
+
 onMounted(load)
 </script>
 
@@ -76,6 +96,8 @@ onMounted(load)
         <el-button :disabled="!hasPermission('c:run')" type="primary" :loading="running" @click="run">重跑判定</el-button>
       </template>
     </PageHeader>
+
+    <SampleGuide module="c" :route-for="sampleRoute" @fill="applySampleInput" @navigate="onSampleNavigate" />
 
     <CrudTable :columns="columns" :rows="rows as unknown as Record<string, unknown>[]" :loading="loading"
       empty-text="暂无候选对" search-placeholder="按企业名搜索">

@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
+import SampleGuide from '@/components/SampleGuide.vue'
 import CrudTable from '@/components/CrudTable.vue'
 import CrudDialog from '@/components/CrudDialog.vue'
 import { ApiError, createApi } from '@/api/client'
 import { hasPermission } from '@/auth/session'
+import { SAMPLE_MODULE_ROUTES } from '@/samples/routes'
 import type { PprlBatch } from '@/types'
 
 const api = createApi()
+const router = useRouter()
 const rows = ref<PprlBatch[]>([])
 const loading = ref(false)
 const dialogVisible = ref(false)
@@ -113,6 +117,26 @@ async function remove(row: PprlBatch) {
   }
 }
 
+// 样例使用：只把示例参数回填到新建表单，不自动新建批次、不改变原有操作路径
+function sampleRoute(module: string): string {
+  return SAMPLE_MODULE_ROUTES[module]
+}
+
+function onSampleNavigate(target: { module: string; path: string }) {
+  router.push(target.path)
+}
+
+function applySampleInput(input: Record<string, unknown>) {
+  Object.assign(form, {
+    name: input.name ?? form.name ?? '',
+    block_keys: input.block_keys ?? form.block_keys ?? 'name_prefix,region_code,industry_code',
+    bf_qgram: input.bf_qgram ?? form.bf_qgram ?? 3,
+    bf_hash_count: input.bf_hash_count ?? form.bf_hash_count ?? 4096,
+    epsilon: input.epsilon ?? form.epsilon ?? 1.5
+  })
+  ElMessage.success('样例批次参数已填入，点击「新建批次」即可使用')
+}
+
 onMounted(load)
 </script>
 
@@ -124,6 +148,8 @@ onMounted(load)
         <el-button :disabled="!hasPermission('b:update')" type="primary" @click="openCreate">新建批次</el-button>
       </template>
     </PageHeader>
+
+    <SampleGuide module="b" :route-for="sampleRoute" @fill="applySampleInput" @navigate="onSampleNavigate" />
 
     <CrudTable :columns="columns" :rows="rows as unknown as Record<string, unknown>[]" :loading="loading"
       empty-text="暂无 PPRL 批次" search-placeholder="按批次名搜索">

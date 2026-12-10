@@ -3,8 +3,10 @@ import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
+import SampleGuide from '@/components/SampleGuide.vue'
 import { ApiError, createApi } from '@/api/client'
 import { hasPermission } from '@/auth/session'
+import { SAMPLE_MODULE_ROUTES } from '@/samples/routes'
 import { SOURCE_LABELS, STATUS_LABELS, type IngestJob } from '@/types'
 
 const api = createApi()
@@ -73,6 +75,23 @@ function visibleJobs() {
   return jobs.value.filter((job) => job.job_ref.includes(keyword) || job.source_sys.includes(keyword))
 }
 
+// 样例使用：只回填既有表单/筛选，不改变原有导入操作路径
+function sampleRoute(module: string): string {
+  return SAMPLE_MODULE_ROUTES[module]
+}
+
+function onSampleNavigate(target: { module: string; path: string }) {
+  router.push(target.path)
+}
+
+function applySampleInput(input: Record<string, unknown>) {
+  if (typeof input.source_sys === 'string') {
+    form.source_sys = input.source_sys
+    filter.source_sys = input.source_sys
+  }
+  ElMessage.success('样例输入已填入导入表单')
+}
+
 onMounted(load)
 </script>
 
@@ -84,6 +103,8 @@ onMounted(load)
         <el-button :disabled="!hasPermission('a:run')" type="primary" @click="openCreate">触发导入</el-button>
       </template>
     </PageHeader>
+
+    <SampleGuide module="a" :route-for="sampleRoute" @fill="applySampleInput" @navigate="onSampleNavigate" />
 
     <section class="crud-table card">
       <div class="bar">
