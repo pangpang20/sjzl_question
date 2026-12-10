@@ -161,12 +161,9 @@ class SampleApiTest {
         String chainId = CHAIN + "-customs-next";
         JsonNode customsRun = runStep(customs, "a", "classification", chainId);
         JsonNode nextModule = customsRun.get("next_module");
-        assertThat(nextModule.isNull() || !List.of("b", "c").contains(nextModule.asText()))
-                .as("无 b/c 读权限的主体从 A 推进时不应跳到无权模块")
-                .isTrue();
-        if (!nextModule.isNull()) {
-            assertThat(List.of("a", "d", "e")).contains(nextModule.asText());
-        }
+        assertThat(nextModule.asText())
+                .as("无 b/c 读权限的主体从 A 推进时应跳过 B/C，直接到可读的 D")
+                .isEqualTo("d");
 
         // analyst01 具备全部读权限：A 跑完仍推进到 B
         String analyst = login("analyst01");

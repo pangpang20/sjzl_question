@@ -121,15 +121,6 @@ public final class SampleCatalog {
         return MODULES.stream().filter(module -> module.key().equals(key)).findFirst();
     }
 
-    public static Optional<Module> nextModule(String key) {
-        for (int i = 0; i < MODULES.size(); i++) {
-            if (MODULES.get(i).key().equals(key) && i + 1 < MODULES.size()) {
-                return Optional.of(MODULES.get(i + 1));
-            }
-        }
-        return Optional.empty();
-    }
-
     public static Optional<Step> step(String moduleKey, String stepKey) {
         return module(moduleKey)
                 .flatMap(module -> module.steps().stream().filter(step -> step.key().equals(stepKey)).findFirst());
