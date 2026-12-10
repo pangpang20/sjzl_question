@@ -85,10 +85,12 @@ function onSampleNavigate(target: { module: string; path: string }) {
 }
 
 async function applySampleInput(input: Record<string, unknown>) {
-  if (typeof input.source_sys === 'string') {
-    form.source_sys = input.source_sys
-    filter.source_sys = input.source_sys
+  if (typeof input.source_sys !== 'string') {
+    ElMessage.info('该步骤示例仅用于说明分级口径，当前页面没有可回填字段')
+    return
   }
+  form.source_sys = input.source_sys
+  filter.source_sys = input.source_sys
   ElMessage.success('样例输入已填入导入表单')
   await load()
 }

@@ -161,8 +161,14 @@ function onSampleNavigate(target: { module: string; path: string }) {
 }
 
 async function applySampleInput(input: Record<string, unknown>) {
-  if (typeof input.risk_min === 'number') filter.risk_min = input.risk_min
-  if (typeof input.status === 'string') filter.status = input.status
+  const hasRiskMin = typeof input.risk_min === 'number'
+  const hasStatus = typeof input.status === 'string'
+  if (!hasRiskMin && !hasStatus) {
+    ElMessage.info('该步骤示例仅用于说明价格异常口径，当前页面没有可回填字段')
+    return
+  }
+  if (hasRiskMin) filter.risk_min = input.risk_min as number
+  if (hasStatus) filter.status = input.status as string
   ElMessage.success('样例筛选条件已填入')
   await load()
 }

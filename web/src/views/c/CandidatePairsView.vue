@@ -72,10 +72,14 @@ function onSampleNavigate(target: { module: string; path: string }) {
 }
 
 async function applySampleInput(input: Record<string, unknown>) {
-  if (typeof input.decision === 'string') decision.value = input.decision
-  if (input.min_similarity !== undefined && input.min_similarity !== null) {
-    minSimilarity.value = Number(input.min_similarity)
+  const hasDecision = typeof input.decision === 'string'
+  const hasSimilarity = input.min_similarity !== undefined && input.min_similarity !== null
+  if (!hasDecision && !hasSimilarity) {
+    ElMessage.info('该步骤示例仅用于说明标签函数口径，当前页面没有可回填字段')
+    return
   }
+  if (hasDecision) decision.value = input.decision as string
+  if (hasSimilarity) minSimilarity.value = Number(input.min_similarity)
   ElMessage.success('样例筛选条件已填入')
   await load()
 }

@@ -38,18 +38,27 @@ async function loadEntities() {
   }
 }
 
-async function loadProfile() {
-  if (!entityId.value) return
+async function fetchProfile(target: number) {
+  entityId.value = target
   loading.value = true
   try {
-    profile.value = await api.getProfile(entityId.value)
-    router.replace({ query: { entity: String(entityId.value) } })
+    profile.value = await api.getProfile(target)
+    router.replace({ query: { entity: String(target) } })
     renderCharts()
   } catch (exception) {
     profile.value = null
-    ElMessage.error(exception instanceof ApiError ? exception.message : '加载风险画像失败')
+    throw exception
   } finally {
     loading.value = false
+  }
+}
+
+async function loadProfile() {
+  if (!entityId.value) return
+  try {
+    await fetchProfile(entityId.value)
+  } catch (exception) {
+    ElMessage.error(exception instanceof ApiError ? exception.message : '加载风险画像失败')
   }
 }
 
@@ -129,10 +138,33 @@ function onSampleNavigate(target: { module: string; path: string }) {
 }
 
 async function applySampleInput(input: Record<string, unknown>) {
-  if (typeof input.entity_id === 'number') {
-    entityId.value = input.entity_id
-    ElMessage.success('样例实体已选中，正在加载风险画像')
-    await loadProfile()
+  const requested = typeof input.entity_id === 'number' ? input.entity_id : null
+  const fallback = entities.value[0]?.id ?? null
+  const target = requested !== null && entities.value.some((entity) => entity.id === requested)
+    ? requested
+    : fallback
+  if (target === null) {
+    ElMessage.warning('当前主体没有可见的企业样例')
+    return
+  }
+  if (requested !== null && target !== requested) {
+    ElMessage.info(`示例实体 ${requested} 不在当前主体可见范围，已改用可见企业 ${target}`)
+  }
+  try {
+    await fetchProfile(target)
+    if (requested === target) ElMessage.success('样例实体已选中，正在加载风险画像')
+  } catch {
+    // 后端仍可能因行/列级权限拒绝：回退到首个可见实体，避免画像被清空
+    if (fallback === null || fallback === target) {
+      ElMessage.error('加载风险画像失败')
+      return
+    }
+    try {
+      await fetchProfile(fallback)
+      ElMessage.info('该企业画像不可见，已回退到首个可见企业')
+    } catch {
+      ElMessage.error('加载风险画像失败')
+    }
   }
 }
 
