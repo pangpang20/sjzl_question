@@ -155,6 +155,26 @@ class SampleApiTest {
     }
 
     @Test
+    void followingStepSkipsModulesWithoutReadPermission() throws Exception {
+        // customs01 具备 A/D/E 读权限、但没有 b:read/c:read：跑完 A 后不得被引导到 B/C
+        String customs = login("customs01");
+        String chainId = CHAIN + "-customs-next";
+        JsonNode customsRun = runStep(customs, "a", "classification", chainId);
+        JsonNode nextModule = customsRun.get("next_module");
+        assertThat(nextModule.isNull() || !List.of("b", "c").contains(nextModule.asText()))
+                .as("无 b/c 读权限的主体从 A 推进时不应跳到无权模块")
+                .isTrue();
+        if (!nextModule.isNull()) {
+            assertThat(List.of("a", "d", "e")).contains(nextModule.asText());
+        }
+
+        // analyst01 具备全部读权限：A 跑完仍推进到 B
+        String analyst = login("analyst01");
+        JsonNode analystRun = runStep(analyst, "a", "classification", CHAIN + "-analyst-next");
+        assertThat(analystRun.get("next_module").asText()).isEqualTo("b");
+    }
+
+    @Test
     void sampleStepRunIsAudited() throws Exception {
         String token = login("analyst01");
         String chainId = CHAIN + "-audit";
@@ -163,8 +183,12 @@ class SampleApiTest {
         List<AuditLog> audit = auditLogMapper.selectList(new LambdaQueryWrapper<AuditLog>()
                 .eq(AuditLog::getOp, "SAMPLE_STEP_RUN")
                 .eq(AuditLog::getTarget, "sample=d/suspects"));
-        assertThat(audit).isNotEmpty();
-        assertThat(audit.get(audit.size() - 1).getOperator()).isEqualTo("analyst01");
+        assertThat(audit)
+                .as("本次调用必须新增一条带唯一 chain_id 的审计记录，而不是复用历史行")
+                .anySatisfy(entry -> {
+                    assertThat(entry.getOperator()).isEqualTo("analyst01");
+                    assertThat(entry.getDetail()).contains(chainId);
+                });
     }
 
     @Test
