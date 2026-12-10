@@ -84,12 +84,13 @@ function onSampleNavigate(target: { module: string; path: string }) {
   router.push(target.path)
 }
 
-function applySampleInput(input: Record<string, unknown>) {
+async function applySampleInput(input: Record<string, unknown>) {
   if (typeof input.source_sys === 'string') {
     form.source_sys = input.source_sys
     filter.source_sys = input.source_sys
   }
   ElMessage.success('样例输入已填入导入表单')
+  await load()
 }
 
 onMounted(load)
