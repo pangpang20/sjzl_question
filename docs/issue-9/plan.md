@@ -23,7 +23,8 @@ platform (Spring Boot 3)
 | 类 | 职责 |
 |---|---|
 | `SampleCatalog` | A–E 模块与步骤的唯一事实来源：步骤 key、标题、说明、示例输入（`input`）、预期快照（`expected`）、所需模块读权限、链路 handoff 说明。 |
-| `SampleService` | 按 `module/step` 调用 `ModuleA–E Service` 真实执行；维护 `chain_id` 链路上下文；产出 `expected + actual + chain + next_step`；写审计留痕 `SAMPLE_STEP_RUN`。 |
+| `SampleService` | 编排：模块清单/详情、模块读权限判定、`chain_id` 链路上下文累积、`expected/actual` 对照与下一步推导；写审计留痕 `SAMPLE_STEP_RUN`。 |
+| `SampleStepHandlers` | 步骤执行：每步调用哪个 `ModuleA–E Service` 查询、写入哪些链路 handoff（含跨辖区/分级不可见时的回退与 `chain_fallback` 标注）。 |
 | `SampleController` | `/api/v1/samples`、`/api/v1/samples/{module}`、`/api/v1/samples/{module}/steps/{step}/run`。 |
 | `SampleViews` | 样例接口 DTO（snake_case）。 |
 | `SampleChainStore` | `ConcurrentHashMap<String, Map<String,Object>>`，保存每次链路的 handoff 值（按 `chain_id`）。 |
@@ -70,7 +71,7 @@ platform (Spring Boot 3)
 | `web/src/components/SampleStepPanel.vue` | 单步面板（纯展示）：标题、说明、示例输入、预期输出、实际输出、运行按钮（emit）。 |
 | `web/src/components/SampleGuide.vue` | 入口按钮 + 抽屉：加载模块步骤、步骤条推进、一键填入（emit `fill`）、运行本步、失败提示。 |
 | `web/src/types.ts` / `web/src/api/client.ts` | 样例类型与三个接口。 |
-| A–E 视图 | 插入 `<SampleGuide module="a" @fill="..." />`，`fill` 仅回填既有表单/筛选，不改原操作路径。 |
+| A–E 视图 | 插入 `<SampleGuide module="x" @fill @navigate />`，落点：A `IngestView`、B `PprlView`、C `CandidatePairsView`、D `SuspectsView`、E `ProfileView`；`fill` 仅回填既有表单/筛选，不改原操作路径。 |
 
 ## 4. 测试
 

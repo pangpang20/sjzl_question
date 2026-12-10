@@ -135,6 +135,16 @@ class SampleApiTest {
     }
 
     @Test
+    void overlongChainIdIsRejected() throws Exception {
+        String token = login("analyst01");
+        mockMvc.perform(post("/api/v1/samples/a/steps/quality-report/run")
+                        .param("chain_id", "x".repeat(129))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BAD_REQUEST"));
+    }
+
+    @Test
     void repeatedStepRunOnSameChainIsStable() throws Exception {
         String token = login("analyst01");
         String chainId = CHAIN + "-idem";
