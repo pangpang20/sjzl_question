@@ -41,15 +41,19 @@ const fields = [
 ] as const
 
 const form = reactive<Record<string, unknown>>({})
+// 一键填入的样例参数：新建对话框打开时优先回填，避免 openCreate 的默认值覆盖样例
+const pendingSample = ref<Record<string, unknown> | null>(null)
 
 function openCreate() {
   editingId.value = null
+  const sample = pendingSample.value ?? {}
   Object.assign(form, {
     name: '',
     block_keys: 'name_prefix,region_code,industry_code',
     bf_qgram: 3,
     bf_hash_count: 4096,
-    epsilon: 1.5
+    epsilon: 1.5,
+    ...sample
   })
   dialogVisible.value = true
 }
@@ -127,13 +131,15 @@ function onSampleNavigate(target: { module: string; path: string }) {
 }
 
 function applySampleInput(input: Record<string, unknown>) {
-  Object.assign(form, {
+  const sample = {
     name: input.name ?? form.name ?? '',
     block_keys: input.block_keys ?? form.block_keys ?? 'name_prefix,region_code,industry_code',
     bf_qgram: input.bf_qgram ?? form.bf_qgram ?? 3,
     bf_hash_count: input.bf_hash_count ?? form.bf_hash_count ?? 4096,
     epsilon: input.epsilon ?? form.epsilon ?? 1.5
-  })
+  }
+  pendingSample.value = sample
+  Object.assign(form, sample)
   ElMessage.success('样例批次参数已填入，点击「新建批次」即可使用')
 }
 
