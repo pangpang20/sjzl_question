@@ -13,9 +13,17 @@ public final class DemoRequests {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record QualityDimensionRequest(String name, String label, Boolean passed, String metric,
+                                          String failureReason) {
+    }
+
     public record QualityReportRequest(String sourceSys, String batchRef, BigDecimal nullRate,
                                        BigDecimal duplicateRate, Integer totalRows, String status,
-                                       List<String> issues, String jurisdiction, Integer classification) {
+                                       List<String> issues, String jurisdiction, Integer classification,
+                                       List<QualityDimensionRequest> dimensions) {
+    }
+
+    public record QualityBlockRequest(String reason) {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

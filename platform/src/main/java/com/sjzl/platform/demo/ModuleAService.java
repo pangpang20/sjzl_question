@@ -52,16 +52,76 @@ public class ModuleAService {
             throw new IllegalArgumentException("total_rows 不能为负");
         }
         long id = store.nextId();
+        BigDecimal nullRate = nz(request.nullRate());
+        BigDecimal duplicateRate = nz(request.duplicateRate());
+        List<Models.QualityDimension> dimensions = request.dimensions() == null || request.dimensions().isEmpty()
+                ? defaultDimensions(nullRate, duplicateRate)
+                : dimensionModels(request.dimensions());
         Models.QualityReport report = new Models.QualityReport(id, request.sourceSys(), request.batchRef(),
-                nz(request.nullRate()), nz(request.duplicateRate()), totalRows,
+                nullRate, duplicateRate, totalRows,
                 blankTo(request.status(), "通过"), request.issues() == null ? List.of() : request.issues(),
                 blankTo(request.jurisdiction(), user.jurisdiction()),
                 request.classification() == null ? 2 : request.classification(),
-                LocalDateTime.now());
+                LocalDateTime.now(), dimensions, null, null, null);
         store.qualityReports.put(id, report);
         auditService.record("QUALITY_REPORT_CREATE", user.username(), "quality_report=" + id, null,
                 Map.of("source_sys", report.sourceSys(), "status", report.status()));
         return views.quality(report);
+    }
+
+    public Views.QualityReportView getQualityReport(long id, UserPrincipal user) {
+        Models.QualityReport report = requireReport(id);
+        evaluator.requireAccess(user, report, "a:read");
+        return views.quality(report);
+    }
+
+    /**
+     * 一键阻断：记录阻断原因/阻断人/时间并审计（FR-A3 坏批次阻断）。
+     */
+    public Views.QualityReportView blockQualityReport(long id, String reason, UserPrincipal user) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("阻断原因（reason）不能为空");
+        }
+        Models.QualityReport existing = requireReport(id);
+        evaluator.requireAccess(user, existing, "a:update");
+        LocalDateTime now = LocalDateTime.now();
+        Models.QualityReport blocked = new Models.QualityReport(existing.id(), existing.sourceSys(),
+                existing.batchRef(), existing.nullRate(), existing.duplicateRate(), existing.totalRows(),
+                "阻断", existing.issues(), existing.jurisdiction(), existing.classification(), existing.createdAt(),
+                existing.dimensions(), reason.trim(), user.username(), now);
+        store.qualityReports.put(id, blocked);
+        auditService.record("QUALITY_BLOCK", user.username(), "quality_report=" + id, null,
+                Map.of("batch_ref", blocked.batchRef(), "reason", blocked.blockReason()));
+        return views.quality(blocked);
+    }
+
+    /**
+     * 解除阻断：清空阻断元数据并审计（FR-A3 修正后放行）。
+     */
+    public Views.QualityReportView unblockQualityReport(long id, String reason, UserPrincipal user) {
+        Models.QualityReport existing = requireReport(id);
+        evaluator.requireAccess(user, existing, "a:update");
+        Models.QualityReport released = new Models.QualityReport(existing.id(), existing.sourceSys(),
+                existing.batchRef(), existing.nullRate(), existing.duplicateRate(), existing.totalRows(),
+                "通过", existing.issues(), existing.jurisdiction(), existing.classification(), existing.createdAt(),
+                existing.dimensions(), null, null, null);
+        store.qualityReports.put(id, released);
+        Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("batch_ref", released.batchRef());
+        detail.put("previous_reason", existing.blockReason());
+        if (reason != null && !reason.isBlank()) {
+            detail.put("reason", reason.trim());
+        }
+        auditService.record("QUALITY_UNBLOCK", user.username(), "quality_report=" + id, null, detail);
+        return views.quality(released);
+    }
+
+    private Models.QualityReport requireReport(long id) {
+        Models.QualityReport report = store.qualityReports.get(id);
+        if (report == null) {
+            throw new NotFoundException("质量报告不存在: " + id);
+        }
+        return report;
     }
 
     public Views.QualityReportView updateQualityReport(long id, DemoRequests.QualityReportRequest request,
@@ -71,15 +131,23 @@ public class ModuleAService {
             throw new NotFoundException("质量报告不存在: " + id);
         }
         evaluator.requireAccess(user, existing, "a:update");
+        String nextStatus = blankTo(request.status(), existing.status());
+        if ("阻断".equals(existing.status()) && !"阻断".equals(nextStatus)) {
+            throw new IllegalArgumentException("已阻断的报告请使用「解除阻断」接口，不能直接改状态");
+        }
+        List<Models.QualityDimension> dimensions = request.dimensions() == null || request.dimensions().isEmpty()
+                ? existing.dimensions()
+                : dimensionModels(request.dimensions());
         Models.QualityReport updated = new Models.QualityReport(existing.id(),
                 blankTo(request.sourceSys(), existing.sourceSys()),
                 blankTo(request.batchRef(), existing.batchRef()),
                 request.nullRate() == null ? existing.nullRate() : request.nullRate(),
                 request.duplicateRate() == null ? existing.duplicateRate() : request.duplicateRate(),
                 request.totalRows() == null ? existing.totalRows() : request.totalRows(),
-                blankTo(request.status(), existing.status()),
+                nextStatus,
                 request.issues() == null ? existing.issues() : request.issues(),
-                existing.jurisdiction(), existing.classification(), existing.createdAt());
+                existing.jurisdiction(), existing.classification(), existing.createdAt(),
+                dimensions, existing.blockReason(), existing.blockedBy(), existing.blockedAt());
         store.qualityReports.put(id, updated);
         auditService.record("QUALITY_REPORT_UPDATE", user.username(), "quality_report=" + id, null,
                 Map.of("status", updated.status()));
@@ -155,6 +223,33 @@ public class ModuleAService {
         summary.put("blocked_reports", reports.stream().filter(r -> "阻断".equals(r.status())).count());
         summary.put("classification_rules", store.classificationRules.size());
         return summary;
+    }
+
+    private static List<Models.QualityDimension> dimensionModels(
+            List<DemoRequests.QualityDimensionRequest> requests) {
+        return requests.stream()
+                .filter(item -> item != null && item.name() != null && !item.name().isBlank())
+                .map(item -> new Models.QualityDimension(item.name().trim(),
+                        blankTo(item.label(), item.name().trim()),
+                        Boolean.TRUE.equals(item.passed()),
+                        blankTo(item.metric(), ""),
+                        blankTo(item.failureReason(), "")))
+                .toList();
+    }
+
+    /** 未提供六维度时，按空值率/重复率给出可读的默认六维度汇总。 */
+    private static List<Models.QualityDimension> defaultDimensions(BigDecimal nullRate, BigDecimal duplicateRate) {
+        boolean completenessOk = nullRate.compareTo(new BigDecimal("0.05")) <= 0;
+        boolean uniquenessOk = duplicateRate.compareTo(BigDecimal.ZERO) <= 0;
+        return List.of(
+                new Models.QualityDimension("completeness", "完整性", completenessOk,
+                        "null_rate=" + nullRate, completenessOk ? "" : "空值率超过 5%"),
+                new Models.QualityDimension("validity", "有效性", true, "format_error_rate=0", ""),
+                new Models.QualityDimension("accuracy", "准确性", true, "value_error_rate=0", ""),
+                new Models.QualityDimension("uniqueness", "唯一性", uniquenessOk,
+                        "duplicate_rate=" + duplicateRate, uniquenessOk ? "" : "自然键存在重复"),
+                new Models.QualityDimension("consistency", "一致性", true, "pk_conflict_count=0", ""),
+                new Models.QualityDimension("timeliness", "时效性", true, "note=无时间字段，不适用", ""));
     }
 
     private static void requireText(String value, String field) {

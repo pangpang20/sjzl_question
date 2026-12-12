@@ -94,6 +94,14 @@ export interface MeResponse {
 
 /** ------------------------------ 模块 A ------------------------------ */
 
+export interface QualityDimension {
+  name: string
+  label: string
+  passed: boolean
+  metric: string
+  failure_reason: string
+}
+
 export interface QualityReport {
   id: number
   source_sys: string
@@ -106,6 +114,10 @@ export interface QualityReport {
   jurisdiction: string
   classification: number
   created_at: string
+  dimensions: QualityDimension[]
+  block_reason?: string | null
+  blocked_by?: string | null
+  blocked_at?: string | null
 }
 
 export interface ClassificationRule {

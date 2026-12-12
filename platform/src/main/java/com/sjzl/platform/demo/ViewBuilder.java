@@ -64,7 +64,14 @@ public class ViewBuilder {
     public Views.QualityReportView quality(Models.QualityReport report) {
         return new Views.QualityReportView(report.id(), report.sourceSys(), report.batchRef(), report.nullRate(),
                 report.duplicateRate(), report.totalRows(), report.status(), report.issues(), report.jurisdiction(),
-                report.classification(), report.createdAt());
+                report.classification(), report.createdAt(),
+                report.dimensions().stream().map(this::qualityDimension).toList(),
+                report.blockReason(), report.blockedBy(), report.blockedAt());
+    }
+
+    private Views.QualityDimensionView qualityDimension(Models.QualityDimension dimension) {
+        return new Views.QualityDimensionView(dimension.name(), dimension.label(), dimension.passed(),
+                dimension.metric(), dimension.failureReason());
     }
 
     public Views.ClassificationRuleView rule(Models.ClassificationRule rule) {

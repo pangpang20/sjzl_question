@@ -126,9 +126,14 @@ export function createApi(baseUrl = '', fetcher: FetchLike = fetch, tokenProvide
     // 模块 A 演示业务
     listQualityReports: (status?: string, sourceSys?: string) =>
       request<QualityReport[]>(`/api/v1/a/quality-reports?${query({ status, source_sys: sourceSys })}`),
+    getQualityReport: (id: number) => request<QualityReport>(`/api/v1/a/quality-reports/${id}`),
     createQualityReport: (payload: Record<string, unknown>) => post<QualityReport>('/api/v1/a/quality-reports', payload),
     updateQualityReport: (id: number, payload: Record<string, unknown>) =>
       put<QualityReport>(`/api/v1/a/quality-reports/${id}`, payload),
+    blockQualityReport: (id: number, reason: string) =>
+      post<QualityReport>(`/api/v1/a/quality-reports/${id}/block`, { reason }),
+    unblockQualityReport: (id: number, reason?: string) =>
+      post<QualityReport>(`/api/v1/a/quality-reports/${id}/unblock`, { reason }),
     deleteQualityReport: (id: number) => del(`/api/v1/a/quality-reports/${id}`),
     listRules: () => request<ClassificationRule[]>('/api/v1/a/classification-rules'),
     createRule: (payload: Record<string, unknown>) => post<ClassificationRule>('/api/v1/a/classification-rules', payload),
