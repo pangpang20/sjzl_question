@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+# deploy/tests/start_script_selftest.sh — 一键启停脚本自检
+#
+# 覆盖（对应 Issue #12 验收清单）：
+#   1. 语法门禁              bash -n 全部脚本
+#   2. 依赖缺失              PATH 屏蔽 psql/pg_isready → PostgreSQL 安装提示 + 非 0 退出
+#   3. 端口占用              预占 8080 等价端口 → 可读错误 + 不拉起后续服务
+#   4. 幂等启动              连跑两次 start.sh → PID 不重复、无重复进程
+#   5. 幂等停止              无 PID 时 stop.sh 退出 0；连跑两次 stop.sh 均 0
+#   6. 环境配置回落模板      deploy/.env 缺失 → 回落 .env.example 并告警
+#   7. 运行目录不可写        deploy/run 不可创建 → 可读错误 + 非 0
+#   8. 健康轮询超时          端口已监听但健康接口非 2xx → 超时报错 + 清理残留
+#   9. 启动中途失败清理      后续组件启动失败 → 已拉起组件被回收
+#  10. 平台等价性静态门禁    Windows 批处理存在、含关键步骤、无 PowerShell 依赖
+#
+# 纪律：所有启动动作一律「起 → 轮询 → 停」一次性验证，禁止前台常驻；
+#       三端启动命令用 deploy/tests/stub_service.py 桩服务替换（seam：SJZL_*_CMD），
+#       数据库探活用 SJZL_DB_PROBE_CMD 注入，不依赖真实 PostgreSQL / JDK / npm 依赖。
+
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TESTS_DIR="$ROOT/deploy/tests"
+PY="$(command -v python3 || true)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/sjzl-selftest.XXXXXX")" || {
+    echo "无法创建临时目录" >&2
+    exit 1
+}
+
+P_ALGO=18180
+P_PLATFORM=18181
+P_WEB=18183
+
+PASS=0
+FAIL=0
+
+cleanup() {
+    # 用被测脚本自身的停止能力收尾，再兜底回收测试端口上的监听进程
+    ( cd "$ROOT" && SJZL_RUN_DIR="$WORK/run" bash ./stop.sh >/dev/null 2>&1 ) || true
+    for port in "$P_ALGO" "$P_PLATFORM" "$P_WEB"; do
+        local pid
+        pid="$(ss -lntp 2>/dev/null | awk -v p=":$port" '$4 ~ (p "$") {
+            if (match($0, /pid=[0-9]+/)) { print substr($0, RSTART + 4, RLENGTH - 4); exit }
+        }')"
+        [ -n "$pid" ] && kill -KILL "$pid" 2>/dev/null
+    done
+}
+trap cleanup EXIT
+
+ok() { PASS=$((PASS + 1)); printf '  [PASS] %s\n' "$*"; }
+bad() { FAIL=$((FAIL + 1)); printf '  [FAIL] %s\n' "$*"; }
+
+assert_rc() {
+    local got="$1" want="$2" desc="$3"
+    if [ "$got" = "$want" ]; then ok "$desc"; else bad "$desc（期望退出码 $want，实际 $got）"; fi
+}
+
+assert_contains() {
+    local file="$1" pattern="$2" desc="$3"
+    if grep -qF -- "$pattern" "$file" 2>/dev/null; then
+        ok "$desc"
+    else
+        bad "$desc（未命中「$pattern」）"
+    fi
+}
+
+clear_run_dir() {
+    # 只清理测试用运行目录内的 PID/日志文件，不做递归强制删除
+    if [ -d "$SJZL_RUN_DIR" ]; then
+        find "$SJZL_RUN_DIR" -maxdepth 1 -type f -name '*.pid' -delete 2>/dev/null
+        find "$SJZL_RUN_DIR" -maxdepth 1 -type f -name '*.log' -delete 2>/dev/null
+    fi
+}
+
+listener_count() {
+    local port="$1"
+    ss -lnt 2>/dev/null | awk -v p=":$port" '$4 ~ (p "$") { n++ } END { print n + 0 }'
+}
+
+run_start() {
+    local label="$1"
+    shift
+    ( cd "$ROOT" && "$@" ) >"$WORK/${label}.out" 2>&1
+    echo $?
+}
+
+run_stop() {
+    local label="$1"
+    shift
+    ( cd "$ROOT" && "$@" ) >"$WORK/${label}.out" 2>&1
+    echo $?
+}
+
+# --------------------------------------------------------------------------- #
+# 公共运行环境（seam 注入，不改动仓库内真实配置）
+# --------------------------------------------------------------------------- #
+export SJZL_ALGO_PORT="$P_ALGO"
+export SJZL_PLATFORM_PORT="$P_PLATFORM"
+export SJZL_WEB_PORT="$P_WEB"
+export SJZL_DB_PROBE_CMD=true
+export SJZL_RUN_DIR="$WORK/run"
+export SJZL_ENV_FILE="$WORK/.env.absent"
+export SJZL_ENV_TEMPLATE="$ROOT/deploy/.env.example"
+export SJZL_START_TIMEOUT=15
+export SJZL_HEALTH_TIMEOUT=15
+export SJZL_HEALTH_INTERVAL=1
+export SJZL_STOP_TIMEOUT=5
+# 流程用例不绑定宿主机 JDK 版本（本仓库脚本只做门禁，真实 17+ 由部署机保证）
+export SJZL_JAVA_MIN_MAJOR=8
+export SJZL_ALGO_CMD="$PY $TESTS_DIR/stub_service.py $P_ALGO"
+export SJZL_PLATFORM_CMD="$PY $TESTS_DIR/stub_service.py $P_PLATFORM"
+export SJZL_WEB_CMD="$PY $TESTS_DIR/stub_service.py $P_WEB"
+
+echo "== 一键启停脚本自检（工作目录：$WORK） =="
+
+if [ -z "$PY" ]; then
+    echo "  [FAIL] 环境缺少 python3，无法运行桩服务，自检中止" >&2
+    exit 1
+fi
+
+# --------------------------------------------------------------------------- #
+# 1. 语法门禁
+# --------------------------------------------------------------------------- #
+echo "-- 1. 语法门禁"
+syntax_fail=0
+for f in start.sh stop.sh deploy/scripts/lib.sh deploy/scripts/checks.sh deploy/tests/start_script_selftest.sh; do
+    if ! bash -n "$ROOT/$f" 2>"$WORK/syntax.err"; then
+        syntax_fail=$((syntax_fail + 1))
+        bad "bash -n $f 失败：$(head -n 2 "$WORK/syntax.err" | tr '\n' ' ')"
+    fi
+done
+[ "$syntax_fail" -eq 0 ] && ok "bash -n 门禁通过（start.sh / stop.sh / deploy/scripts/*.sh）"
+
+# --------------------------------------------------------------------------- #
+# 2. 依赖缺失：PATH 屏蔽 psql / pg_isready
+# --------------------------------------------------------------------------- #
+echo "-- 2. 依赖缺失提示"
+BIN_MIN="$WORK/bin-min"
+mkdir -p "$BIN_MIN"
+# 除 psql / pg_isready 外的依赖命令全部补齐，使缺失项**只有** PostgreSQL 客户端
+for tool in bash sh env date mkdir rm cat tr cut awk sed grep head tail sleep ps ss netstat lsof curl dirname basename touch chmod \
+            python3 java mvn node npm; do
+    src="$(command -v "$tool" 2>/dev/null || true)"
+    [ -n "$src" ] && ln -sf "$src" "$BIN_MIN/$tool"
+done
+rc="$(run_start missing_deps env PATH="$BIN_MIN" bash ./start.sh)"
+assert_rc "$rc" 1 "缺少 psql/pg_isready 时退出码为 1"
+assert_contains "$WORK/missing_deps.out" "PostgreSQL 客户端" "缺失时输出 PostgreSQL 安装提示"
+assert_contains "$WORK/missing_deps.out" "sudo apt install -y postgresql" "提示含可执行的安装命令"
+[ ! -f "$SJZL_RUN_DIR/algo.pid" ] && ok "依赖缺失时未拉起任何服务" || bad "依赖缺失却写入了 PID 文件"
+
+# --------------------------------------------------------------------------- #
+# 2b. JDK 版本门禁（门限由 SJZL_JAVA_MIN_MAJOR 注入，避免依赖宿主机 JDK 版本）
+# --------------------------------------------------------------------------- #
+echo "-- 2b. JDK 版本门禁"
+rc="$(run_start java_version env SJZL_JAVA_MIN_MAJOR=99 bash ./start.sh)"
+assert_rc "$rc" 1 "JDK 版本低于门限时退出码为 1"
+assert_contains "$WORK/java_version.out" "JDK 版本过低" "输出 JDK 版本不足的可读错误"
+
+# --------------------------------------------------------------------------- #
+# 3. 端口占用
+# --------------------------------------------------------------------------- #
+echo "-- 3. 端口占用"
+"$PY" "$TESTS_DIR/stub_service.py" "$P_ALGO" >/dev/null 2>&1 &
+OCCUPY_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ "$(listener_count "$P_ALGO")" -gt 0 ] && break
+    sleep 0.2
+done
+rc="$(run_start port_busy bash ./start.sh)"
+assert_rc "$rc" 1 "端口被占用时退出码为 1"
+assert_contains "$WORK/port_busy.out" "端口 ${P_ALGO} 已被占用" "输出可读的端口占用错误"
+[ ! -f "$SJZL_RUN_DIR/platform.pid" ] && ok "端口占用时未拉起后续服务" || bad "端口占用却拉起了后续服务"
+kill -KILL "$OCCUPY_PID" 2>/dev/null
+wait "$OCCUPY_PID" 2>/dev/null
+[ "$(listener_count "$P_ALGO")" -eq 0 ] && ok "预占端口已释放" || bad "预占端口未释放"
+
+# --------------------------------------------------------------------------- #
+# 4. 环境配置回落模板（无 deploy/.env）
+# --------------------------------------------------------------------------- #
+echo "-- 4. 环境配置回落模板"
+rc="$(run_start fallback bash ./start.sh)"
+assert_rc "$rc" 0 "模板回落时启动成功"
+assert_contains "$WORK/fallback.out" "回落模板" "缺失 .env 时输出模板回落告警"
+assert_contains "$WORK/fallback.out" "启动完成" "启动完成后输出汇总"
+
+# --------------------------------------------------------------------------- #
+# 5. 幂等启动（紧接着上一步：服务已在运行）
+# --------------------------------------------------------------------------- #
+echo "-- 5. 幂等启动"
+algo_pid_1="$(cat "$SJZL_RUN_DIR/algo.pid" 2>/dev/null)"
+platform_pid_1="$(cat "$SJZL_RUN_DIR/platform.pid" 2>/dev/null)"
+web_pid_1="$(cat "$SJZL_RUN_DIR/web.pid" 2>/dev/null)"
+rc="$(run_start idempotent_start bash ./start.sh)"
+assert_rc "$rc" 0 "重复启动退出码为 0"
+assert_contains "$WORK/idempotent_start.out" "已在运行" "重复启动识别为已运行并跳过"
+[ -n "$algo_pid_1" ] && ok "首次启动记录了 algo PID" || bad "首次启动未记录 algo PID"
+[ "$(cat "$SJZL_RUN_DIR/algo.pid" 2>/dev/null)" = "$algo_pid_1" ] &&
+    ok "algo PID 未变化（无重复进程）" || bad "algo PID 发生变化（疑似重复拉起）"
+[ "$(cat "$SJZL_RUN_DIR/platform.pid" 2>/dev/null)" = "$platform_pid_1" ] &&
+    ok "platform PID 未变化（无重复进程）" || bad "platform PID 发生变化（疑似重复拉起）"
+[ "$(cat "$SJZL_RUN_DIR/web.pid" 2>/dev/null)" = "$web_pid_1" ] &&
+    ok "web PID 未变化（无重复进程）" || bad "web PID 发生变化（疑似重复拉起）"
+[ "$(listener_count "$P_ALGO")" -eq 1 ] && ok "algo 端口仅 1 个监听者" || bad "algo 端口监听者数量异常"
+[ "$(listener_count "$P_PLATFORM")" -eq 1 ] && ok "platform 端口仅 1 个监听者" || bad "platform 端口监听者数量异常"
+[ "$(listener_count "$P_WEB")" -eq 1 ] && ok "web 端口仅 1 个监听者" || bad "web 端口监听者数量异常"
+
+# --------------------------------------------------------------------------- #
+# 6. 幂等停止
+# --------------------------------------------------------------------------- #
+echo "-- 6. 幂等停止"
+rc="$(run_stop stop_first bash ./stop.sh)"
+assert_rc "$rc" 0 "首次停止退出码为 0"
+for port in "$P_ALGO" "$P_PLATFORM" "$P_WEB"; do
+    [ "$(listener_count "$port")" -eq 0 ] && ok "端口 $port 已释放" || bad "端口 $port 仍被占用"
+done
+[ ! -f "$SJZL_RUN_DIR/algo.pid" ] && ok "PID 文件已清理" || bad "PID 文件残留"
+rc="$(run_stop stop_again bash ./stop.sh)"
+assert_rc "$rc" 0 "无 PID 文件时停止退出码仍为 0（幂等）"
+assert_contains "$WORK/stop_again.out" "未运行" "无 PID 文件时提示未运行而非报错"
+rc="$(run_stop stop_third bash ./stop.sh)"
+assert_rc "$rc" 0 "连续第三次停止仍为 0"
+
+# --------------------------------------------------------------------------- #
+# 7. 运行目录不可写
+# --------------------------------------------------------------------------- #
+echo "-- 7. 运行目录不可写"
+printf 'blocker' >"$WORK/blocker"
+rc="$(run_start run_dir_unwritable env SJZL_RUN_DIR="$WORK/blocker/run" bash ./start.sh)"
+assert_rc "$rc" 1 "运行目录不可创建时退出码为 1"
+assert_contains "$WORK/run_dir_unwritable.out" "运行目录不可创建" "输出可读的运行目录错误"
+assert_contains "$WORK/run_dir_unwritable.out" "SJZL_RUN_DIR" "提示可用 SJZL_RUN_DIR 指定可写目录"
+
+# --------------------------------------------------------------------------- #
+# 8. 健康轮询超时（端口已监听但健康接口返回 500）
+# --------------------------------------------------------------------------- #
+echo "-- 8. 健康轮询超时"
+clear_run_dir
+rc="$(run_start health_timeout env \
+    SJZL_HEALTH_TIMEOUT=3 \
+    SJZL_ALGO_CMD="$PY $TESTS_DIR/stub_service.py $P_ALGO 500" \
+    bash ./start.sh)"
+assert_rc "$rc" 1 "健康接口非 2xx 时退出码为 1"
+assert_contains "$WORK/health_timeout.out" "健康检查超时" "输出健康检查超时错误"
+for port in "$P_ALGO" "$P_PLATFORM" "$P_WEB"; do
+    [ "$(listener_count "$port")" -eq 0 ] && ok "健康超时后端口 $port 已回收" || bad "健康超时后端口 $port 仍在监听"
+done
+[ ! -f "$SJZL_RUN_DIR/algo.pid" ] && ok "健康超时后取消 PID 文件" || bad "健康超时后 PID 文件残留"
+
+# --------------------------------------------------------------------------- #
+# 9. 启动中途失败：web 启动即退出 → 已拉起的 algo/platform 必须回收
+# --------------------------------------------------------------------------- #
+echo "-- 9. 启动中途失败残留清理"
+clear_run_dir
+rc="$(run_start midway_failure env \
+    SJZL_START_TIMEOUT=6 \
+    SJZL_WEB_CMD="bash -c 'exit 1'" \
+    bash ./start.sh)"
+assert_rc "$rc" 1 "后续组件启动失败时退出码为 1"
+assert_contains "$WORK/midway_failure.out" "进程已退出" "输出 web 启动失败原因"
+assert_contains "$WORK/midway_failure.out" "回滚" "启动失败后执行回滚清理"
+[ "$(listener_count "$P_ALGO")" -eq 0 ] && ok "中途失败后 algo 已回收" || bad "中途失败后 algo 仍在监听"
+[ "$(listener_count "$P_PLATFORM")" -eq 0 ] && ok "中途失败后 platform 已回收" || bad "中途失败后 platform 仍在监听"
+[ ! -f "$SJZL_RUN_DIR/algo.pid" ] && ok "中途失败后 algo PID 文件已清理" || bad "中途失败后 algo PID 文件残留"
+
+# --------------------------------------------------------------------------- #
+# 10. Windows 等价性与仓库卫生静态门禁
+# --------------------------------------------------------------------------- #
+echo "-- 10. 静态门禁"
+for f in start.bat stop.bat; do
+    [ -s "$ROOT/$f" ] && ok "存在 $f" || bad "缺少 $f"
+done
+if grep -qi "powershell" "$ROOT/start.bat" "$ROOT/stop.bat" 2>/dev/null; then
+    bad "Windows 脚本依赖 PowerShell（AGENTS.md 禁止）"
+else
+    ok "Windows 脚本未依赖 PowerShell"
+fi
+assert_contains "$ROOT/.gitignore" "deploy/run/" "deploy/run/ 已被 .gitignore 忽略"
+for key in "SJZL_RUN_DIR" "taskkill" "netstat"; do
+    assert_contains "$ROOT/start.bat" "$key" "start.bat 含关键实现（$key）"
+done
+assert_contains "$ROOT/stop.bat" "taskkill" "stop.bat 用 taskkill 停止进程"
+
+echo ""
+echo "== 自检结果：PASS=${PASS} FAIL=${FAIL} =="
+if [ "$FAIL" -gt 0 ]; then
+    echo "失败用例输出保留在：$WORK（排查后可手工删除）"
+    exit 1
+fi
+echo "全部用例通过。"
+exit 0
