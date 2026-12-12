@@ -349,8 +349,8 @@ sjzl_stop_component() {
     pid="$(cat "$pidfile" 2>/dev/null | tr -d '[:space:]' || true)"
 
     if [ -z "$pid" ]; then
+        # 无 PID 文件 = 无归属证据：端口上的监听进程可能属于其它程序，不做兜底回收，避免误杀外部进程。
         sjzl_info "$name: 未运行（无 PID 文件），跳过"
-        sjzl_reclaim_port "$name" "$port"
         return 0
     fi
     if ! sjzl_pid_alive "$pid"; then
@@ -402,7 +402,8 @@ sjzl_stop_component() {
     return 0
 }
 
-# 端口兜底回收：停止后若端口仍被监听，回收该监听进程（该端口由本脚本独占分配）。
+# 端口兜底回收：停止本脚本启动（有 PID 文件归属）的组件后，若端口仍被其子进程残留监听，回收该监听进程。
+# 仅在确认组件由本脚本拉起（存在 PID 文件）时调用；无 PID 文件时不得调用，避免误杀外部监听进程。
 sjzl_reclaim_port() {
     local name="$1"
     local port="${2:-}"

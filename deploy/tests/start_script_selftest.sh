@@ -222,6 +222,32 @@ rc="$(run_stop stop_third bash ./stop.sh)"
 assert_rc "$rc" 0 "连续第三次停止仍为 0"
 
 # --------------------------------------------------------------------------- #
+# 6b. 无 PID 文件时不得误杀外部监听进程
+#     端口兜底回收只应作用于本脚本启动（有 PID 文件归属）的组件；无 PID 文件时
+#     端口上的监听进程可能属于其它程序，stop 必须跳过而非强行 kill。
+# --------------------------------------------------------------------------- #
+echo "-- 6b. 无 PID 文件不误杀外部进程"
+clear_run_dir
+mkdir -p "$SJZL_RUN_DIR"
+"$PY" "$TESTS_DIR/stub_service.py" "$P_ALGO" >/dev/null 2>&1 &
+EXTERNAL_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ "$(listener_count "$P_ALGO")" -gt 0 ] && break
+    sleep 0.2
+done
+rc="$(run_stop stop_no_pid_ext bash ./stop.sh)"
+assert_rc "$rc" 0 "无 PID 文件时停止退出码为 0"
+if kill -0 "$EXTERNAL_PID" 2>/dev/null; then
+    ok "无 PID 文件时未误杀外部监听进程（PID ${EXTERNAL_PID}）"
+else
+    bad "无 PID 文件时误杀了外部监听进程（PID ${EXTERNAL_PID}）"
+fi
+[ "$(listener_count "$P_ALGO")" -eq 1 ] && ok "外部占用端口保持不变" || bad "外部占用端口被回收"
+kill -KILL "$EXTERNAL_PID" 2>/dev/null
+wait "$EXTERNAL_PID" 2>/dev/null
+[ "$(listener_count "$P_ALGO")" -eq 0 ] && ok "外部进程已清理（测试收尾）" || bad "外部进程未清理"
+
+# --------------------------------------------------------------------------- #
 # 7. 运行目录不可写
 # --------------------------------------------------------------------------- #
 echo "-- 7. 运行目录不可写"
