@@ -58,7 +58,32 @@
 | `16ef0aa` | feat(#11): 六维度质量报告与质量批次一键阻断/解除及前端入口（绿） |
 | （本次） | docs(#11): 本会话记录 |
 
-## 四、未解决事项与风险
+## 四、QA 复审回修（第 1 轮，2026-12-12）
+
+复审结论（PR #13 head `49e54db`）：5 项 Required + 4 项 Medium。逐条落点：
+
+| 复审意见 | 处理 | 落点 |
+|---|---|---|
+| 1. 六维度未并入 `failing`（passed=True 而 validity 失败） | 维度失败统一追加失败项，`passed = 无 failing` | `quality.py` `check()` |
+| 2. unblock 无状态校验且无条件置「通过」 | 仅「阻断」可解除；失败维度未修正时拒绝；状态与维度结论必须自洽 | `ModuleAService.unblockQualityReport/requireDimensionsSupportStatus` |
+| 3. 完整性把可选字段空值算进 `required_violations` | 必需/可选两套阈值分别统计，指标拆 `required_violations`/`optional_violations`/`violation_fields` | `quality.py` `_dimensions()` |
+| 4. `QualityThresholdsModel` 缺 `max_staleness_days` | 补字段（默认 1825 天），`/pipeline/standardize` 可配 | `schemas.py`、`api/ingest.py` |
+| 5. 字段级与维度级有效性/准确性两套口径（可 >100%） | 字段级新增 `validity_*/accuracy_*` 计数，维度取字段率最大值，同源同口径 | `quality.py` `FieldQuality.as_dict()` |
+| Medium：`metric` 契约 object vs String | 平台/前端统一 `Map<String, Object>` / `Record<string, unknown>`，前端 `formatMetric` 渲染 `k=v` | `Models/Views/DemoRequests`、`types.ts`、`qualityMetric.ts` |
+| Medium：审计与状态写入顺序/并发 | `ConcurrentHashMap#compute` 内读-判-写，审计失败回撤；重复阻断同原因幂等、不同原因拒绝 | `ModuleAService.transition/commitWithAudit` |
+| Medium：六维子集与状态一致性 | `dimensionModels` 拒绝缺维/重复维度并按契约顺序；「通过」不得与失败维度并存；不可直接置「阻断」 | `ModuleAService` |
+| Medium：原因自由文本可能带敏感值 | 新增 `ReasonRedactor`，阻断/解除原因先脱敏再落库、审计、返回 | `security/ReasonRedactor.java` |
+
+回修测试结果（本轮实跑）：
+
+| 命令 | 结果 |
+|---|---|
+| `python3 -m pytest algo/tests` | 159 passed（新增 `test_quality_dimension_gates.py` 12 例） |
+| `JAVA_HOME=/opt/jdk17 mvn -B test`（platform） | `Tests run: 109, Failures: 0, Errors: 0, Skipped: 0` → BUILD SUCCESS |
+| `npm test`（web） | `Test Files 12 passed · Tests 46 passed` |
+| `npm run build`（web） | 通过（`vue-tsc` + vite） |
+
+## 五、未解决事项与风险
 
 1. **性能基线未实测**：1 万条端到端 ≤5 分钟未执行，列为待验证/已知限制。
 2. **OpenAPI 示例未逐条调用**：`/docs` 示例可执行性未在本阶段逐条验证。
