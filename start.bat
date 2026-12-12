@@ -96,6 +96,21 @@ if "%MISSING%"=="1" (
 )
 echo [INFO] 命令自检通过
 
+rem ------------------------------------------------ 前置自检：JDK 版本（默认 17+）
+if not defined SJZL_JAVA_MIN_MAJOR set "SJZL_JAVA_MIN_MAJOR=17"
+set "JAVA_VER="
+for /f tokens^=2^ delims^=^" %%V in ('java -version 2^>^&1') do (
+    set "JAVA_VER=%%V"
+    goto :java_ver_got
+)
+:java_ver_got
+if defined JAVA_VER (
+    call :check_java "%JAVA_VER%"
+    if errorlevel 1 exit /b 1
+) else (
+    echo [WARN] 无法解析 java 版本（java -version 无输出），跳过 JDK 版本校验
+)
+
 rem ------------------------------------------------ 前置自检：端口占用
 for %%S in (algo:%SJZL_ALGO_PORT% platform:%SJZL_PLATFORM_PORT% web:%SJZL_WEB_PORT%) do (
     call :check_port %%S
@@ -191,6 +206,28 @@ echo   psql（PostgreSQL 客户端）：安装 PostgreSQL 官方安装包并把 
 echo     非容器化部署需要宿主机本地 PostgreSQL；仅联调也可用 Docker：cd deploy ^&^& docker compose up -d postgres
 exit /b 0
 
+:check_java
+rem %1 = java 版本串（如 17.0.2 / 1.8.0_402）；低于门限返回 1
+set "JV=%~1"
+set "JM="
+set "JS="
+for /f "tokens=1,2 delims=._-" %%A in ("%JV%") do (
+    set "JM=%%A"
+    set "JS=%%B"
+)
+rem 老版本号形如 1.8.0，取第二段为真实主版本
+if "%JM%"=="1" set "JM=%JS%"
+set "JMNUM="
+set /a JMNUM=JM 2>nul
+if not defined JMNUM exit /b 0
+if %JMNUM% LSS %SJZL_JAVA_MIN_MAJOR% (
+    echo [ERROR] JDK 版本过低：当前 %JV%，平台层需要 JDK %SJZL_JAVA_MIN_MAJOR%+
+    call :hint java
+    exit /b 1
+)
+echo [INFO] JDK 版本自检通过（%JV%）
+exit /b 0
+
 :check_port
 rem %1 = "name:port"；被本脚本已启动的组件占用则跳过（幂等）
 set "CP_NAME=%~1"
@@ -224,7 +261,14 @@ where pg_isready >nul 2>nul
 if not errorlevel 1 (
     pg_isready -h %SJZL_DB_HOST% -p %SJZL_DB_PORT% -U %SJZL_DB_USER% -d %SJZL_DB_NAME% >nul 2>nul
     if not errorlevel 1 (
-        echo [INFO] PostgreSQL 就绪：%SJZL_DB_HOST%:%SJZL_DB_PORT%
+        echo [INFO] PostgreSQL 就绪：%SJZL_DB_HOST%:%SJZL_DB_PORT%（pg_isready）
+        exit /b 0
+    )
+) else (
+    rem pg_isready 缺失时回落 TCP 监听探测（与 start.sh 的 /dev/tcp 回落对齐）
+    call :port_pid %SJZL_DB_PORT%
+    if defined PORT_PID (
+        echo [INFO] PostgreSQL 端口可连接：%SJZL_DB_HOST%:%SJZL_DB_PORT%（netstat 探测，未使用 pg_isready）
         exit /b 0
     )
 )
@@ -315,6 +359,7 @@ goto :check_health_loop
 
 :http_ok
 rem %1=url；优先 curl（Windows 10+ 自带）
+set "HTTP_CODE="
 where curl >nul 2>nul
 if errorlevel 1 goto :http_ok_fail
 for /f %%H in ('curl -s -o nul -w "%%{http_code}" --max-time 3 %~1 2^>nul') do set "HTTP_CODE=%%H"

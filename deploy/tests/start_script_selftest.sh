@@ -334,6 +334,10 @@ assert_contains "$ROOT/.gitignore" "deploy/run/" "deploy/run/ 已被 .gitignore 
 for key in "SJZL_RUN_DIR" "taskkill" "netstat"; do
     assert_contains "$ROOT/start.bat" "$key" "start.bat 含关键实现（$key）"
 done
+# 与 sh 版对齐的健壮性门禁：JDK 版本门禁、PostgreSQL TCP 回落、健康检查 HTTP_CODE 复位
+assert_contains "$ROOT/start.bat" "JDK 版本过低" "start.bat 含 JDK 版本门禁"
+assert_contains "$ROOT/start.bat" "netstat 探测" "start.bat 含 PostgreSQL TCP 回落（netstat）"
+assert_contains "$ROOT/start.bat" 'set "HTTP_CODE="' "start.bat 健康检查前复位 HTTP_CODE（防上一轮残留）"
 assert_contains "$ROOT/stop.bat" "taskkill" "stop.bat 用 taskkill 停止进程"
 
 echo ""
