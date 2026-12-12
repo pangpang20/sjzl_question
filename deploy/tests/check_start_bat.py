@@ -155,14 +155,17 @@ def main():
             )
             fails += 1
 
-    # ---- 5. 实际解析路径：<repo>\algo + 相对路径，不得出现 algo\algo ----
+    # ---- 5. 实际解析路径：SC_DIR(=ROOT\\algo) + 解释器相对路径 ----
+    # 启动器先 cd /d "%SC_DIR%"，命令里的相对路径以组件目录为基准解析，
+    # 故实际路径 = ROOT/algo + rel_py；断言不出现 algo/algo 重复目录
+    #（rel_py 自带 algo\\ 前缀即为「系统找不到指定的路径」的根因）。
     if rel_py and cd_line is not None:
-        resolved = "ROOT/" + rel_py
-        if "/algo/algo/" in resolved or resolved.startswith("ROOT/algo/"):
+        resolved = "ROOT/algo/" + rel_py
+        if "algo/algo/" in resolved:
             emit("FAIL", "SC_DIR(ROOT\\algo) + 默认解释器路径 不产生 algo\\algo 重复目录", resolved)
             fails += 1
         else:
-            emit("OK", "SC_DIR(ROOT\\algo) + 默认解释器路径 = ROOT/%s（无重复 algo 目录）" % rel_py)
+            emit("OK", "SC_DIR(ROOT\\algo) + 默认解释器路径 = %s（无重复 algo 目录）" % resolved)
 
     # ---- 6. 残留 PID 分支：进程已退出 → 清理后启动 ----
     dead_idx, dead_line = find(body, r"残留 PID 文件")
