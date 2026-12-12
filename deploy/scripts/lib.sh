@@ -92,10 +92,12 @@ sjzl_load_env() {
         case "$key" in
             '' | [0-9]* | *[!A-Za-z0-9_]*) continue ;;
         esac
-        # 已存在（含空串）则保留调用方取值
-        if [ -z "${!key+x}" ]; then
-            export "$key=$val"
+        # 调用方显式注入的环境变量优先（printenv 判存在；含空串也算已设置）
+        # 不用 ${!key+x}：该形式在 bash 3.2（macOS 自带）语义不一致
+        if printenv "$key" >/dev/null 2>&1; then
+            continue
         fi
+        export "$key=$val"
     done < "$source_file"
 
     # 供调用方回显环境配置来源（start.sh / 自检使用），lib 内不自用
