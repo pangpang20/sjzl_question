@@ -96,8 +96,15 @@ class FieldQuality:
     samples: list[dict] = field(default_factory=list)
     passed: bool = True
     failure_reason: str = ""
+    validity_error_count: int = 0
+    validity_error_rate: float = 0.0
+    accuracy_error_count: int = 0
+    accuracy_error_rate: float = 0.0
 
     def as_dict(self) -> dict:
+        """``format_error_*`` 是本字段全部问题码合计；``validity/accuracy`` 为六维度口径拆分，
+        三者同源计数（同一响应里字段级与维度级不会各算一套）。"""
+
         return {
             "field": self.field,
             "label": self.label,
@@ -108,6 +115,10 @@ class FieldQuality:
             "null_rate": round(self.null_rate, 6),
             "format_error_count": self.format_error_count,
             "format_error_rate": round(self.format_error_rate, 6),
+            "validity_error_count": self.validity_error_count,
+            "validity_error_rate": round(self.validity_error_rate, 6),
+            "accuracy_error_count": self.accuracy_error_count,
+            "accuracy_error_rate": round(self.accuracy_error_rate, 6),
             "samples": self.samples,
             "passed": self.passed,
             "failure_reason": self.failure_reason,
@@ -175,18 +186,29 @@ class QualityChecker:
         for spec in specs:
             null_count = 0
             format_errors = 0
+            validity_errors = 0
+            accuracy_errors = 0
             samples: list[dict] = []
+
+            def _count_problem(problem: str) -> None:
+                nonlocal format_errors, validity_errors, accuracy_errors
+                format_errors += 1
+                if problem in ACCURACY_CODES:
+                    accuracy_errors += 1
+                else:
+                    validity_errors += 1
+
             for index, record in enumerate(records, start=1):
                 value = record.get(spec.name)
                 problem = spec.check(value)
                 if value is None or (isinstance(value, str) and value.strip() == ""):
                     null_count += 1
                     if problem is not None and spec.required:
-                        format_errors += 1
+                        _count_problem(problem)
                         self._add_sample(samples, index, spec.name, value, problem)
                     continue
                 if problem is not None:
-                    format_errors += 1
+                    _count_problem(problem)
                     self._add_sample(samples, index, spec.name, value, problem)
 
             non_null = total - null_count
@@ -202,6 +224,10 @@ class QualityChecker:
                 null_rate=null_rate,
                 format_error_count=format_errors,
                 format_error_rate=format_rate,
+                validity_error_count=validity_errors,
+                validity_error_rate=validity_errors / total if total else 0.0,
+                accuracy_error_count=accuracy_errors,
+                accuracy_error_rate=accuracy_errors / total if total else 0.0,
                 samples=samples,
             )
             if spec.required and null_rate > thresholds.required_null_rate_max:
@@ -232,15 +258,21 @@ class QualityChecker:
 
         dimensions = self._dimensions(
             records,
-            specs,
             field_reports,
             duplicate_rate=duplicate_rate,
             pk_conflicts=pk_conflicts,
             total=total,
             thresholds=thresholds,
             as_of=as_of,
-            failing=failing,
         )
+
+        # 维度失败必须进入批次结论：passed = 所有维度 passed + 无其它批次级失败（plan §2.1）
+        for dimension in dimensions:
+            if dimension.passed:
+                continue
+            entry = f"{dimension.label}：{dimension.failure_reason}" if dimension.failure_reason else dimension.label
+            if entry not in failing:
+                failing.append(entry)
 
         passed = not failing
         return QualityReport(
@@ -261,7 +293,6 @@ class QualityChecker:
     def _dimensions(
         self,
         records: list[dict],
-        specs,
         field_reports: list[FieldQuality],
         *,
         duplicate_rate: float,
@@ -269,85 +300,93 @@ class QualityChecker:
         total: int,
         thresholds: QualityThresholds,
         as_of: datetime | None,
-        failing: list[str],
     ) -> list[QualityDimension]:
-        """六维度汇总：完整性 / 有效性 / 准确性 / 唯一性 / 一致性 / 时效性。"""
+        """六维度汇总：完整性 / 有效性 / 准确性 / 唯一性 / 一致性 / 时效性。
 
-        null_violations = sum(
-            1 for report in field_reports if not report.passed and "空值率" in report.failure_reason
-        )
-        max_null_rate = max((report.null_rate for report in field_reports if report.required), default=0.0)
+        有效性/准确性一律复用字段级同一份计数（``FieldQuality.validity_*`` /
+        ``accuracy_*``），按字段各自取率、再取字段间最大值作为维度率：
+        多字段各有一点错误不会被累加成「>100% 的错误率」，也不会出现
+        「字段级 1% 通过、维度级 2% 失败」两套口径。
+        """
 
-        validity_errors = 0
-        accuracy_errors = 0
-        for record in records:
-            for spec in specs:
-                value = record.get(spec.name)
-                if value is None or (isinstance(value, str) and value.strip() == ""):
-                    continue
-                problem = spec.check(value)
-                if problem is None:
-                    continue
-                if problem in ACCURACY_CODES:
-                    accuracy_errors += 1
-                else:
-                    validity_errors += 1
-
-        validity_rate = validity_errors / total if total else 1.0
-        accuracy_rate = accuracy_errors / total if total else 1.0
-
-        now = as_of or datetime.now(timezone.utc)
-        timestamp_rows = 0
-        stale_count = 0
-        max_age_days = 0.0
-        for record in records:
-            occurred = _parse_datetime(record.get("occurred_at"))
-            if occurred is None:
-                continue
-            timestamp_rows += 1
-            age_days = (now - occurred).total_seconds() / 86400
-            if age_days > max_age_days:
-                max_age_days = age_days
-            if age_days > thresholds.max_staleness_days:
-                stale_count += 1
+        required_reports = [report for report in field_reports if report.required]
+        optional_reports = [report for report in field_reports if not report.required]
+        required_violations = [
+            report.field for report in required_reports if report.null_rate > thresholds.required_null_rate_max
+        ]
+        optional_violations = [
+            report.field for report in optional_reports if report.null_rate > thresholds.null_rate_max
+        ]
+        max_required_null_rate = max((report.null_rate for report in required_reports), default=0.0)
+        max_optional_null_rate = max((report.null_rate for report in optional_reports), default=0.0)
+        min_rows_ok = total >= thresholds.min_rows
+        missing_rows = 0 if min_rows_ok else thresholds.min_rows - total
 
         results: dict[str, QualityDimension] = {}
+        completeness_reasons: list[str] = []
+        if required_violations:
+            completeness_reasons.append(
+                f"必需字段空值率超阈值 {thresholds.required_null_rate_max:.2%}（{', '.join(required_violations)}）"
+            )
+        if optional_violations:
+            completeness_reasons.append(
+                f"可选字段空值率超阈值 {thresholds.null_rate_max:.2%}（{', '.join(optional_violations)}）"
+            )
+        if not min_rows_ok:
+            completeness_reasons.append(f"有效行数 {total} < 最小批次行数 {thresholds.min_rows}")
         results["completeness"] = QualityDimension(
             name="completeness",
             label="完整性",
-            passed=null_violations == 0,
+            passed=not completeness_reasons,
             metric={
-                "required_violations": null_violations,
-                "max_required_null_rate": round(max_null_rate, 6),
+                "required_violations": len(required_violations),
+                "optional_violations": len(optional_violations),
+                "violation_fields": required_violations + optional_violations,
+                "max_required_null_rate": round(max_required_null_rate, 6),
+                "max_optional_null_rate": round(max_optional_null_rate, 6),
+                "required_null_rate_max": thresholds.required_null_rate_max,
                 "null_rate_max": thresholds.null_rate_max,
+                "total_rows": total,
+                "min_rows": thresholds.min_rows,
+                "missing_rows": missing_rows,
             },
-            failure_reason="" if null_violations == 0 else f"{null_violations} 个字段空值率超阈值",
+            failure_reason="；".join(completeness_reasons),
         )
-        results["validity"] = QualityDimension(
-            name="validity",
-            label="有效性",
-            passed=validity_rate <= thresholds.format_error_rate_max,
-            metric={
-                "format_error_count": validity_errors,
-                "format_error_rate": round(validity_rate, 6),
-                "threshold": thresholds.format_error_rate_max,
-            },
-            failure_reason=""
-            if validity_rate <= thresholds.format_error_rate_max
-            else f"格式异常率 {validity_rate:.2%} > {thresholds.format_error_rate_max:.2%}",
+
+        def _error_dimension(name: str, label: str, *, count_attr: str, rate_attr: str,
+                             count_key: str, rate_key: str) -> QualityDimension:
+            violated = [
+                report for report in field_reports
+                if getattr(report, count_attr) and getattr(report, rate_attr) > thresholds.format_error_rate_max
+            ]
+            max_rate = max((getattr(report, rate_attr) for report in field_reports), default=0.0)
+            error_count = sum(getattr(report, count_attr) for report in field_reports)
+            return QualityDimension(
+                name=name,
+                label=label,
+                passed=not violated,
+                metric={
+                    count_key: error_count,
+                    rate_key: round(max_rate, 6),
+                    "max_field_error_rate": round(max_rate, 6),
+                    "violation_fields": [report.field for report in violated],
+                    "threshold": thresholds.format_error_rate_max,
+                },
+                failure_reason=""
+                if not violated
+                else (
+                    f"{', '.join(report.field for report in violated)} 异常率 {max_rate:.2%} > "
+                    f"{thresholds.format_error_rate_max:.2%}"
+                ),
+            )
+
+        results["validity"] = _error_dimension(
+            "validity", "有效性", count_attr="validity_error_count", rate_attr="validity_error_rate",
+            count_key="format_error_count", rate_key="format_error_rate",
         )
-        results["accuracy"] = QualityDimension(
-            name="accuracy",
-            label="准确性",
-            passed=accuracy_rate <= thresholds.format_error_rate_max,
-            metric={
-                "value_error_count": accuracy_errors,
-                "value_error_rate": round(accuracy_rate, 6),
-                "threshold": thresholds.format_error_rate_max,
-            },
-            failure_reason=""
-            if accuracy_rate <= thresholds.format_error_rate_max
-            else f"类型/值域异常率 {accuracy_rate:.2%} > {thresholds.format_error_rate_max:.2%}",
+        results["accuracy"] = _error_dimension(
+            "accuracy", "准确性", count_attr="accuracy_error_count", rate_attr="accuracy_error_rate",
+            count_key="value_error_count", rate_key="value_error_rate",
         )
         results["uniqueness"] = QualityDimension(
             name="uniqueness",
@@ -367,31 +406,68 @@ class QualityChecker:
             if pk_conflicts <= thresholds.pk_conflict_max
             else f"主键冲突 {pk_conflicts} 条 > {thresholds.pk_conflict_max}",
         )
-        if timestamp_rows == 0:
-            timeliness = QualityDimension(
+
+        now = _parse_datetime(as_of) if as_of is not None else None
+        if now is None:  # 未给 as_of 或无法解析：以当前 UTC 时间为基准（naive as_of 也在此归一为 UTC）
+            now = datetime.now(timezone.utc)
+        timestamp_rows = 0
+        unparseable = 0
+        stale_count = 0
+        max_age_days = 0.0
+        stale_samples: list[dict] = []
+        for index, record in enumerate(records, start=1):
+            raw = record.get("occurred_at")
+            if raw is None or (isinstance(raw, str) and not raw.strip()):
+                continue
+            occurred = _parse_datetime(raw)
+            if occurred is None:
+                unparseable += 1  # 有值但无法解析：不能当作「无时间字段」放过
+                continue
+            timestamp_rows += 1
+            age_days = (now - occurred).total_seconds() / 86400
+            if age_days > max_age_days:
+                max_age_days = age_days
+            if age_days > thresholds.max_staleness_days:
+                stale_count += 1
+                if len(stale_samples) < self.sample_limit:
+                    stale_samples.append(
+                        {
+                            "row_no": index,
+                            "field": "occurred_at",
+                            "code": "STALE_TIMESTAMP",
+                            "age_days": round(age_days, 2),
+                            "sample_masked": self.desensitizer.mask(raw),
+                            "value_digest": self.desensitizer.digest(raw),
+                        }
+                    )
+
+        if timestamp_rows == 0 and unparseable == 0:
+            results["timeliness"] = QualityDimension(
                 name="timeliness",
                 label="时效性",
                 passed=True,
                 metric={"timestamp_rows": 0, "note": "无业务发生时间字段，时效性不适用"},
             )
         else:
-            timeliness = QualityDimension(
+            reasons: list[str] = []
+            if stale_count > 0:
+                reasons.append(f"{stale_count} 行业务发生时间超过 {thresholds.max_staleness_days} 天")
+            if unparseable > 0:
+                reasons.append(f"{unparseable} 行业务发生时间无法解析，时效性不可评估")
+            results["timeliness"] = QualityDimension(
                 name="timeliness",
                 label="时效性",
-                passed=stale_count == 0,
+                passed=not reasons,
                 metric={
                     "timestamp_rows": timestamp_rows,
                     "stale_count": stale_count,
+                    "unparseable_count": unparseable,
                     "max_age_days": round(max_age_days, 2),
                     "max_staleness_days": thresholds.max_staleness_days,
+                    "stale_samples": stale_samples,
                 },
-                failure_reason=""
-                if stale_count == 0
-                else f"{stale_count} 行业务发生时间超过 {thresholds.max_staleness_days} 天",
+                failure_reason="；".join(reasons),
             )
-            if stale_count > 0:
-                failing.append(f"时效性：{stale_count} 行业务发生时间超过 {thresholds.max_staleness_days} 天")
-        results["timeliness"] = timeliness
 
         return [results[name] for name, _ in DIMENSION_LABELS]
 

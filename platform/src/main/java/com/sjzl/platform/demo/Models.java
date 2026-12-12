@@ -5,6 +5,7 @@ import com.sjzl.platform.security.ScopedRecord;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 演示业务模型（模块 A–E）。
@@ -43,7 +44,7 @@ public final class Models {
                             LocalDateTime createdAt, String status) implements ScopedRecord {
     }
 
-    public record QualityDimension(String name, String label, boolean passed, String metric,
+    public record QualityDimension(String name, String label, boolean passed, Map<String, Object> metric,
                                    String failureReason) {
     }
 

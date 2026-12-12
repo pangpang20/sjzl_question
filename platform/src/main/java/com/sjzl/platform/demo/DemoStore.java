@@ -267,17 +267,23 @@ public class DemoStore {
         boolean warning = "警告".equals(status);
         return List.of(
                 new Models.QualityDimension("completeness", "完整性", !blocked && !warning,
-                        "null_rate=" + (blocked ? "0.0720" : warning ? "0.0450" : "0.0130"),
+                        Map.of("null_rate", blocked ? 0.0720 : warning ? 0.0450 : 0.0130,
+                                "required_violations", blocked || warning ? 1 : 0,
+                                "null_rate_max", 0.05),
                         blocked ? "uscc 空值率 7.2% 超阈值 5%" : warning ? "forex_amount 缺失 4.5% 超阈值 3%" : ""),
                 new Models.QualityDimension("validity", "有效性", !blocked,
-                        "format_error_rate=" + (blocked ? "0.0120" : "0.0020"),
+                        Map.of("format_error_rate", blocked ? 0.0120 : 0.0020, "threshold", 0.01),
                         blocked ? "declared_amount 存在 12 行非数值" : ""),
-                new Models.QualityDimension("accuracy", "准确性", true, "value_error_rate=0.0000", ""),
+                new Models.QualityDimension("accuracy", "准确性", true,
+                        Map.of("value_error_rate", 0.0, "threshold", 0.01), ""),
                 new Models.QualityDimension("uniqueness", "唯一性", !blocked,
-                        "duplicate_rate=" + (blocked ? "0.0310" : "0.0060"),
+                        Map.of("duplicate_rate", blocked ? 0.0310 : 0.0060, "threshold", 0.0),
                         blocked ? "自然键重复率 3.10% 超阈值 0%" : ""),
-                new Models.QualityDimension("consistency", "一致性", !blocked, "pk_conflict_count=0", ""),
-                new Models.QualityDimension("timeliness", "时效性", true, "max_age_days=4", ""));
+                new Models.QualityDimension("consistency", "一致性", !blocked,
+                        Map.of("pk_conflict_count", 0, "threshold", 0),
+                        ""),
+                new Models.QualityDimension("timeliness", "时效性", true,
+                        Map.of("max_age_days", 4, "max_staleness_days", 1825), ""));
     }
 
     

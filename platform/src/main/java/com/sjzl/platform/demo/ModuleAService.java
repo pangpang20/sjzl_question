@@ -3,6 +3,7 @@ package com.sjzl.platform.demo;
 import com.sjzl.platform.audit.AuditService;
 import com.sjzl.platform.exception.NotFoundException;
 import com.sjzl.platform.security.PermissionEvaluator;
+import com.sjzl.platform.security.ReasonRedactor;
 import com.sjzl.platform.security.RowLevelFilter;
 import com.sjzl.platform.security.UserContext;
 import com.sjzl.platform.security.UserPrincipal;
@@ -18,6 +19,10 @@ import java.util.Map;
 /** 模块 A：质量报告与分类分级规则（导入/映射复用既有 ingest/mapping 接口）。 */
 @Service
 public class ModuleAService {
+
+    /** 六维度契约（顺序即前端展示顺序，缺一即视为不完整报告）。 */
+    private static final List<String> REQUIRED_DIMENSIONS = List.of(
+            "completeness", "validity", "accuracy", "uniqueness", "consistency", "timeliness");
 
     private final DemoStore store;
     private final ViewBuilder views;
@@ -51,69 +56,100 @@ public class ModuleAService {
         if (totalRows < 0) {
             throw new IllegalArgumentException("total_rows 不能为负");
         }
+        String status = blankTo(request.status(), "通过");
+        requireStatusTransitionAllowed(null, status);
         long id = store.nextId();
         BigDecimal nullRate = nz(request.nullRate());
         BigDecimal duplicateRate = nz(request.duplicateRate());
         List<Models.QualityDimension> dimensions = request.dimensions() == null || request.dimensions().isEmpty()
                 ? defaultDimensions(nullRate, duplicateRate)
                 : dimensionModels(request.dimensions());
+        requireDimensionsSupportStatus(status, dimensions);
         Models.QualityReport report = new Models.QualityReport(id, request.sourceSys(), request.batchRef(),
                 nullRate, duplicateRate, totalRows,
-                blankTo(request.status(), "通过"), request.issues() == null ? List.of() : request.issues(),
+                status, request.issues() == null ? List.of() : request.issues(),
                 blankTo(request.jurisdiction(), user.jurisdiction()),
                 request.classification() == null ? 2 : request.classification(),
                 LocalDateTime.now(), dimensions, null, null, null);
         store.qualityReports.put(id, report);
-        auditService.record("QUALITY_REPORT_CREATE", user.username(), "quality_report=" + id, null,
-                Map.of("source_sys", report.sourceSys(), "status", report.status()));
+        try {
+            auditService.record("QUALITY_REPORT_CREATE", user.username(), "quality_report=" + id, null,
+                    Map.of("source_sys", report.sourceSys(), "status", report.status()));
+        } catch (RuntimeException exception) {
+            // 审计与变更同生共死：审计写失败则回撤本次新建
+            store.qualityReports.remove(id, report);
+            throw exception;
+        }
         return views.quality(report);
     }
 
     public Views.QualityReportView getQualityReport(long id, UserPrincipal user) {
         Models.QualityReport report = requireReport(id);
         evaluator.requireAccess(user, report, "a:read");
+        // 单条读取会暴露阻断原因/维度指标，按 AGENTS.md「必要跟踪日志」留痕读取主体
+        auditService.record("QUALITY_REPORT_READ", user.username(), "quality_report=" + id, null,
+                Map.of("batch_ref", report.batchRef(), "status", report.status()));
         return views.quality(report);
     }
 
     /**
      * 一键阻断：记录阻断原因/阻断人/时间并审计（FR-A3 坏批次阻断）。
+     *
+     * <p>状态转换约束：只有未阻断报告可阻断；重复阻断同原因视为幂等重试（返回当前状态，不覆盖原始证据），
+     * 不同原因则要求先解除阻断。阻断原因先脱敏再落库/审计/返回。</p>
      */
     public Views.QualityReportView blockQualityReport(long id, String reason, UserPrincipal user) {
         if (reason == null || reason.isBlank()) {
             throw new IllegalArgumentException("阻断原因（reason）不能为空");
         }
-        Models.QualityReport existing = requireReport(id);
-        evaluator.requireAccess(user, existing, "a:update");
-        LocalDateTime now = LocalDateTime.now();
-        Models.QualityReport blocked = new Models.QualityReport(existing.id(), existing.sourceSys(),
-                existing.batchRef(), existing.nullRate(), existing.duplicateRate(), existing.totalRows(),
-                "阻断", existing.issues(), existing.jurisdiction(), existing.classification(), existing.createdAt(),
-                existing.dimensions(), reason.trim(), user.username(), now);
-        store.qualityReports.put(id, blocked);
-        auditService.record("QUALITY_BLOCK", user.username(), "quality_report=" + id, null,
-                Map.of("batch_ref", blocked.batchRef(), "reason", blocked.blockReason()));
-        return views.quality(blocked);
+        String sanitized = ReasonRedactor.redact(reason);
+        Transition transition = transition(id, user, current -> {
+            if ("阻断".equals(current.status())) {
+                if (sanitized.equals(current.blockReason())) {
+                    return current; // 幂等重试：不写新审计、不覆盖原始阻断证据
+                }
+                throw new IllegalArgumentException("报告已处于阻断状态，如需变更原因请先解除阻断");
+            }
+            return new Models.QualityReport(current.id(), current.sourceSys(), current.batchRef(),
+                    current.nullRate(), current.duplicateRate(), current.totalRows(), "阻断", current.issues(),
+                    current.jurisdiction(), current.classification(), current.createdAt(), current.dimensions(),
+                    sanitized, user.username(), LocalDateTime.now());
+        });
+        if (transition.next() == transition.previous()) {
+            return views.quality(transition.next());
+        }
+        commitWithAudit(id, transition, "QUALITY_BLOCK", user,
+                Map.of("batch_ref", transition.next().batchRef(), "reason", transition.next().blockReason()));
+        return views.quality(transition.next());
     }
 
     /**
-     * 解除阻断：清空阻断元数据并审计（FR-A3 修正后放行）。
+     * 解除阻断：仅允许「已阻断」且「失败维度已修正」的报告放行；否则拒绝，避免把警告/失败报告升级为通过。
      */
     public Views.QualityReportView unblockQualityReport(long id, String reason, UserPrincipal user) {
-        Models.QualityReport existing = requireReport(id);
-        evaluator.requireAccess(user, existing, "a:update");
-        Models.QualityReport released = new Models.QualityReport(existing.id(), existing.sourceSys(),
-                existing.batchRef(), existing.nullRate(), existing.duplicateRate(), existing.totalRows(),
-                "通过", existing.issues(), existing.jurisdiction(), existing.classification(), existing.createdAt(),
-                existing.dimensions(), null, null, null);
-        store.qualityReports.put(id, released);
-        Map<String, Object> detail = new java.util.LinkedHashMap<>();
-        detail.put("batch_ref", released.batchRef());
-        detail.put("previous_reason", existing.blockReason());
-        if (reason != null && !reason.isBlank()) {
-            detail.put("reason", reason.trim());
+        String sanitized = ReasonRedactor.redact(reason);
+        Transition transition = transition(id, user, current -> {
+            if (!"阻断".equals(current.status())) {
+                throw new IllegalArgumentException("报告未处于阻断状态，不能解除阻断（当前状态：" + current.status() + "）");
+            }
+            List<String> failing = failingDimensions(current.dimensions());
+            if (!failing.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "失败维度未修正，不能解除阻断：" + String.join(",", failing) + "；请先更新维度结果");
+            }
+            return new Models.QualityReport(current.id(), current.sourceSys(), current.batchRef(),
+                    current.nullRate(), current.duplicateRate(), current.totalRows(), "通过", current.issues(),
+                    current.jurisdiction(), current.classification(), current.createdAt(), current.dimensions(),
+                    null, null, null);
+        });
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("batch_ref", transition.next().batchRef());
+        detail.put("previous_reason", transition.previous().blockReason());
+        if (sanitized != null && !sanitized.isBlank()) {
+            detail.put("reason", sanitized);
         }
-        auditService.record("QUALITY_UNBLOCK", user.username(), "quality_report=" + id, null, detail);
-        return views.quality(released);
+        commitWithAudit(id, transition, "QUALITY_UNBLOCK", user, detail);
+        return views.quality(transition.next());
     }
 
     private Models.QualityReport requireReport(long id) {
@@ -126,42 +162,44 @@ public class ModuleAService {
 
     public Views.QualityReportView updateQualityReport(long id, DemoRequests.QualityReportRequest request,
                                                        UserPrincipal user) {
-        Models.QualityReport existing = store.qualityReports.get(id);
-        if (existing == null) {
-            throw new NotFoundException("质量报告不存在: " + id);
-        }
-        evaluator.requireAccess(user, existing, "a:update");
-        String nextStatus = blankTo(request.status(), existing.status());
-        if ("阻断".equals(existing.status()) && !"阻断".equals(nextStatus)) {
-            throw new IllegalArgumentException("已阻断的报告请使用「解除阻断」接口，不能直接改状态");
-        }
-        List<Models.QualityDimension> dimensions = request.dimensions() == null || request.dimensions().isEmpty()
-                ? existing.dimensions()
-                : dimensionModels(request.dimensions());
-        Models.QualityReport updated = new Models.QualityReport(existing.id(),
-                blankTo(request.sourceSys(), existing.sourceSys()),
-                blankTo(request.batchRef(), existing.batchRef()),
-                request.nullRate() == null ? existing.nullRate() : request.nullRate(),
-                request.duplicateRate() == null ? existing.duplicateRate() : request.duplicateRate(),
-                request.totalRows() == null ? existing.totalRows() : request.totalRows(),
-                nextStatus,
-                request.issues() == null ? existing.issues() : request.issues(),
-                existing.jurisdiction(), existing.classification(), existing.createdAt(),
-                dimensions, existing.blockReason(), existing.blockedBy(), existing.blockedAt());
-        store.qualityReports.put(id, updated);
-        auditService.record("QUALITY_REPORT_UPDATE", user.username(), "quality_report=" + id, null,
-                Map.of("status", updated.status()));
-        return views.quality(updated);
+        Transition transition = transition(id, user, current -> {
+            if (request.totalRows() != null && request.totalRows() < 0) {
+                throw new IllegalArgumentException("total_rows 不能为负");
+            }
+            String nextStatus = blankTo(request.status(), current.status());
+            requireStatusTransitionAllowed(current, nextStatus);
+            List<Models.QualityDimension> dimensions = request.dimensions() == null || request.dimensions().isEmpty()
+                    ? current.dimensions()
+                    : dimensionModels(request.dimensions());
+            requireDimensionsSupportStatus(nextStatus, dimensions);
+            // 已阻断报告只允许经由「解除阻断」出口，这里保留阻断元数据；解除时由专用接口清理
+            return new Models.QualityReport(current.id(),
+                    blankTo(request.sourceSys(), current.sourceSys()),
+                    blankTo(request.batchRef(), current.batchRef()),
+                    request.nullRate() == null ? current.nullRate() : request.nullRate(),
+                    request.duplicateRate() == null ? current.duplicateRate() : request.duplicateRate(),
+                    request.totalRows() == null ? current.totalRows() : request.totalRows(),
+                    nextStatus,
+                    request.issues() == null ? current.issues() : request.issues(),
+                    current.jurisdiction(), current.classification(), current.createdAt(),
+                    dimensions, current.blockReason(), current.blockedBy(), current.blockedAt());
+        });
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("status", transition.next().status());
+        commitWithAudit(id, transition, "QUALITY_REPORT_UPDATE", user, detail);
+        return views.quality(transition.next());
     }
 
     public void deleteQualityReport(long id, UserPrincipal user) {
-        Models.QualityReport existing = store.qualityReports.get(id);
-        if (existing == null) {
-            throw new NotFoundException("质量报告不存在: " + id);
-        }
+        Models.QualityReport existing = requireReport(id);
         evaluator.requireAccess(user, existing, "a:delete");
-        store.qualityReports.remove(id);
-        auditService.record("QUALITY_REPORT_DELETE", user.username(), "quality_report=" + id, null, Map.of());
+        store.qualityReports.remove(id, existing);
+        try {
+            auditService.record("QUALITY_REPORT_DELETE", user.username(), "quality_report=" + id, null, Map.of());
+        } catch (RuntimeException exception) {
+            store.qualityReports.putIfAbsent(id, existing); // 审计失败则回撤删除
+            throw exception;
+        }
     }
 
     public List<Views.ClassificationRuleView> rules(UserPrincipal user) {
@@ -227,14 +265,100 @@ public class ModuleAService {
 
     private static List<Models.QualityDimension> dimensionModels(
             List<DemoRequests.QualityDimensionRequest> requests) {
-        return requests.stream()
-                .filter(item -> item != null && item.name() != null && !item.name().isBlank())
+        List<String> supplied = requests == null ? List.of()
+                : requests.stream()
+                        .filter(item -> item != null && item.name() != null && !item.name().isBlank())
+                        .map(item -> item.name().trim())
+                        .toList();
+        List<String> duplicated = supplied.stream().distinct()
+                .filter(name -> supplied.stream().filter(name::equals).count() > 1)
+                .toList();
+        if (!duplicated.isEmpty()) {
+            throw new IllegalArgumentException("dimensions 存在重复维度：" + String.join(",", duplicated));
+        }
+        List<String> missing = REQUIRED_DIMENSIONS.stream().filter(name -> !supplied.contains(name)).toList();
+        if (!missing.isEmpty()) {
+            // 少于六维度的子集会被前端/调用方当成完整报告，直接拒绝而不是静默补齐
+            throw new IllegalArgumentException(
+                    "dimensions 必须包含六个维度，缺少：" + String.join(",", missing));
+        }
+        return supplied.stream()
+                .map(name -> requests.stream()
+                        .filter(item -> item != null && item.name() != null && name.equals(item.name().trim()))
+                        .findFirst()
+                        .orElseThrow())
                 .map(item -> new Models.QualityDimension(item.name().trim(),
                         blankTo(item.label(), item.name().trim()),
                         Boolean.TRUE.equals(item.passed()),
-                        blankTo(item.metric(), ""),
+                        item.metric() == null ? Map.of() : item.metric(),
                         blankTo(item.failureReason(), "")))
+                .sorted(Comparator.comparingInt(item -> REQUIRED_DIMENSIONS.indexOf(item.name())))
                 .toList();
+    }
+
+    /** 状态只能经由专用出口流转：阻断走 block，通过/警告之间的降级不得静默解除阻断。 */
+    private static void requireStatusTransitionAllowed(Models.QualityReport current, String nextStatus) {
+        if (!"通过".equals(nextStatus) && !"警告".equals(nextStatus) && !"阻断".equals(nextStatus)) {
+            throw new IllegalArgumentException("status 只能是「通过」「警告」「阻断」，实际：" + nextStatus);
+        }
+        boolean blockedNow = current != null && "阻断".equals(current.status());
+        if ("阻断".equals(nextStatus) && !blockedNow) {
+            throw new IllegalArgumentException("不能直接置为「阻断」，请使用一键阻断接口（需登记原因并审计）");
+        }
+        if (blockedNow && !"阻断".equals(nextStatus)) {
+            throw new IllegalArgumentException("已阻断的报告请使用「解除阻断」接口，不能直接改状态");
+        }
+    }
+
+    /** 状态与维度结论必须自洽：不允许「通过」与失败维度并存。 */
+    private static void requireDimensionsSupportStatus(String status,
+                                                       List<Models.QualityDimension> dimensions) {
+        if (!"通过".equals(status)) {
+            return;
+        }
+        List<String> failing = failingDimensions(dimensions);
+        if (!failing.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "状态「通过」与失败维度不一致（" + String.join(",", failing) + "）；请先修正维度或改用「警告」");
+        }
+    }
+
+    private static List<String> failingDimensions(List<Models.QualityDimension> dimensions) {
+        if (dimensions == null) {
+            return List.of();
+        }
+        return dimensions.stream().filter(item -> !item.passed()).map(Models.QualityDimension::name).toList();
+    }
+
+    /** 单条状态转换：读-判-写在 ConcurrentHashMap#compute 内完成，避免过期副本覆盖并发阻断。 */
+    private Transition transition(long id, UserPrincipal user,
+                                  java.util.function.UnaryOperator<Models.QualityReport> mutation) {
+        Transition[] holder = new Transition[1];
+        store.qualityReports.compute(id, (key, current) -> {
+            if (current == null) {
+                throw new NotFoundException("质量报告不存在: " + id);
+            }
+            evaluator.requireAccess(user, current, "a:update");
+            Models.QualityReport next = mutation.apply(current);
+            holder[0] = new Transition(current, next);
+            return next;
+        });
+        return holder[0];
+    }
+
+    /** 变更与审计同生共死：审计写失败则回撤本次变更（且不覆盖并发产生的更新）。 */
+    private void commitWithAudit(long id, Transition transition, String op, UserPrincipal user,
+                                 Map<String, Object> detail) {
+        try {
+            auditService.record(op, user.username(), "quality_report=" + id, null, detail);
+        } catch (RuntimeException exception) {
+            store.qualityReports.compute(id, (key, current) ->
+                    current == transition.next() ? transition.previous() : current);
+            throw exception;
+        }
+    }
+
+    private record Transition(Models.QualityReport previous, Models.QualityReport next) {
     }
 
     /** 未提供六维度时，按空值率/重复率给出可读的默认六维度汇总。 */
@@ -243,13 +367,16 @@ public class ModuleAService {
         boolean uniquenessOk = duplicateRate.compareTo(BigDecimal.ZERO) <= 0;
         return List.of(
                 new Models.QualityDimension("completeness", "完整性", completenessOk,
-                        "null_rate=" + nullRate, completenessOk ? "" : "空值率超过 5%"),
-                new Models.QualityDimension("validity", "有效性", true, "format_error_rate=0", ""),
-                new Models.QualityDimension("accuracy", "准确性", true, "value_error_rate=0", ""),
+                        Map.of("null_rate", nullRate, "null_rate_max", new BigDecimal("0.05")),
+                        completenessOk ? "" : "空值率超过 5%"),
+                new Models.QualityDimension("validity", "有效性", true, Map.of("format_error_rate", 0.0), ""),
+                new Models.QualityDimension("accuracy", "准确性", true, Map.of("value_error_rate", 0.0), ""),
                 new Models.QualityDimension("uniqueness", "唯一性", uniquenessOk,
-                        "duplicate_rate=" + duplicateRate, uniquenessOk ? "" : "自然键存在重复"),
-                new Models.QualityDimension("consistency", "一致性", true, "pk_conflict_count=0", ""),
-                new Models.QualityDimension("timeliness", "时效性", true, "note=无时间字段，不适用", ""));
+                        Map.of("duplicate_rate", duplicateRate),
+                        uniquenessOk ? "" : "自然键存在重复"),
+                new Models.QualityDimension("consistency", "一致性", true, Map.of("pk_conflict_count", 0), ""),
+                new Models.QualityDimension("timeliness", "时效性", true,
+                        Map.of("note", "无时间字段，不适用"), ""));
     }
 
     private static void requireText(String value, String field) {

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /** 演示业务视图（snake_case，已按当前登录主体完成字段脱敏）。 */
 public final class Views {
@@ -46,7 +47,7 @@ public final class Views {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record QualityDimensionView(String name, String label, boolean passed, String metric,
+    public record QualityDimensionView(String name, String label, boolean passed, Map<String, Object> metric,
                                        String failureReason) {
     }
 
