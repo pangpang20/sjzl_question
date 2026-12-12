@@ -8,10 +8,12 @@
 #   4. 幂等启动              连跑两次 start.sh → PID 不重复、无重复进程
 #   5. 幂等停止              无 PID 时 stop.sh 退出 0；连跑两次 stop.sh 均 0
 #   6. 环境配置回落模板      deploy/.env 缺失 → 回落 .env.example 并告警
+#   6b/6c. 停止不误杀         无 PID / 残留 PID + 外部占端口 → 跳过端口回收
 #   7. 运行目录不可写        deploy/run 不可创建 → 可读错误 + 非 0
 #   8. 健康轮询超时          端口已监听但健康接口非 2xx → 超时报错 + 清理残留
 #   9. 启动中途失败清理      后续组件启动失败 → 已拉起组件被回收
 #  10. 平台等价性静态门禁    Windows 批处理存在、含关键步骤、无 PowerShell 依赖
+#   3b/3c. 超时配置          --timeout 优先级；.env 非法值（0/非数字）可读报错
 #
 # 纪律：所有启动动作一律「起 → 轮询 → 停」一次性验证，禁止前台常驻；
 #       三端启动命令用 deploy/tests/stub_service.py 桩服务替换（seam：SJZL_*_CMD），
@@ -205,6 +207,24 @@ rc="$(run_stop stop_after_timeout bash ./stop.sh)"
 assert_rc "$rc" 0 "--timeout 用例收尾停止成功"
 
 # --------------------------------------------------------------------------- #
+# 3c. .env 超时非法值：与 CLI 同一口径给出可读错误，不出现算术 unbound variable
+#     非数字 → 「只接受正整数秒数」；0 → 「必须大于 0」；均退出 1 且不拉起服务。
+# --------------------------------------------------------------------------- #
+echo "-- 3c. .env 超时非法值校验"
+ENV_BAD="$WORK/.env.timeout-bad"
+printf 'SJZL_START_TIMEOUT=abc\nSJZL_HEALTH_TIMEOUT=abc\n' >"$ENV_BAD"
+rc="$(run_start timeout_env_nonnumeric env -u SJZL_START_TIMEOUT -u SJZL_HEALTH_TIMEOUT \
+    SJZL_ENV_FILE="$ENV_BAD" bash ./start.sh)"
+assert_rc "$rc" 1 ".env 非数字超时退出码为 1"
+assert_contains "$WORK/timeout_env_nonnumeric.out" "只接受正整数秒数" ".env 非数字超时给出可读错误（非 unbound variable）"
+printf 'SJZL_START_TIMEOUT=0\nSJZL_HEALTH_TIMEOUT=0\n' >"$ENV_BAD"
+rc="$(run_start timeout_env_zero env -u SJZL_START_TIMEOUT -u SJZL_HEALTH_TIMEOUT \
+    SJZL_ENV_FILE="$ENV_BAD" bash ./start.sh)"
+assert_rc "$rc" 1 ".env 超时为 0 时退出码为 1"
+assert_contains "$WORK/timeout_env_zero.out" "必须大于 0" ".env 超时为 0 时给出可读错误（非 0s 超时）"
+[ ! -f "$SJZL_RUN_DIR/algo.pid" ] && ok "非法超时配置时未拉起任何服务" || bad "非法超时配置却写入了 PID 文件"
+
+# --------------------------------------------------------------------------- #
 # 4. 环境配置回落模板（无 deploy/.env）
 # --------------------------------------------------------------------------- #
 echo "-- 4. 环境配置回落模板"
@@ -275,6 +295,38 @@ fi
 kill -KILL "$EXTERNAL_PID" 2>/dev/null
 wait "$EXTERNAL_PID" 2>/dev/null
 [ "$(listener_count "$P_ALGO")" -eq 0 ] && ok "外部进程已清理（测试收尾）" || bad "外部进程未清理"
+
+# --------------------------------------------------------------------------- #
+# 6c. 残留 PID + 外部占端口时不得误杀外部监听进程
+#     存在 PID 文件但记录进程已消失，不足以证明端口归属；端口监听 PID 不在记录进程树
+#     内时必须告警跳过，不能按端口强行回收。
+# --------------------------------------------------------------------------- #
+echo "-- 6c. 残留 PID 不误杀外部进程"
+clear_run_dir
+mkdir -p "$SJZL_RUN_DIR"
+"$PY" "$TESTS_DIR/stub_service.py" "$P_ALGO" >/dev/null 2>&1 &
+EXTERNAL_PID2=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ "$(listener_count "$P_ALGO")" -gt 0 ] && break
+    sleep 0.2
+done
+bash -c 'exit 0' &
+DEAD_PID=$!
+wait "$DEAD_PID" 2>/dev/null
+printf '%s\n' "$DEAD_PID" >"$SJZL_RUN_DIR/algo.pid"
+rc="$(run_stop stop_stale_pid_ext bash ./stop.sh)"
+assert_rc "$rc" 0 "残留 PID + 外部占端口时停止退出码为 0"
+assert_contains "$WORK/stop_stale_pid_ext.out" "残留 PID" "识别残留 PID 文件"
+if kill -0 "$EXTERNAL_PID2" 2>/dev/null; then
+    ok "残留 PID 时未误杀外部监听进程（PID ${EXTERNAL_PID2}）"
+else
+    bad "残留 PID 时误杀了外部监听进程（PID ${EXTERNAL_PID2}）"
+fi
+[ "$(listener_count "$P_ALGO")" -eq 1 ] && ok "残留 PID 时外部占用端口保持不变" || bad "残留 PID 时外部占用端口被回收"
+[ ! -f "$SJZL_RUN_DIR/algo.pid" ] && ok "残留 PID 文件已清理" || bad "残留 PID 文件未清理"
+kill -KILL "$EXTERNAL_PID2" 2>/dev/null
+wait "$EXTERNAL_PID2" 2>/dev/null
+[ "$(listener_count "$P_ALGO")" -eq 0 ] && ok "残留 PID 用例外部进程已清理（测试收尾）" || bad "残留 PID 用例外部进程未清理"
 
 # --------------------------------------------------------------------------- #
 # 7. 运行目录不可写
