@@ -26,12 +26,60 @@
 
 ## 快速开始
 
+### 一键启停（推荐，非容器化）
+
+前置依赖（缺失时脚本给出安装命令并退出，不会静默失败）：
+
+| 依赖 | 版本 | 用途 |
+|---|---|---|
+| PostgreSQL | 14+（**本地安装，不用容器**） | 业务库，平台层 Flyway 启动时自动建表 |
+| Python | 3.11+ | 算法层（FastAPI） |
+| JDK | 17+ | 平台层（Spring Boot 3 要求） |
+| Maven | 3.9+ | 平台层构建 |
+| Node.js / npm | 18+ | 前端（Vite） |
+
 ```bash
-# 1) 起数据库（需要 Docker）
-cd deploy && cp .env.example .env && docker compose up -d postgres
+cp deploy/.env.example deploy/.env    # 首次：按需改库口令/端口（.env 不提交）
+./start.sh                            # Linux / macOS
+start.bat                             # Windows
+```
+
+`start.sh` 按依赖顺序：**PostgreSQL 探活 → algo(8080) → platform(8081) → web(5173)**，
+逐个等端口就绪后做健康轮询（默认 60s，`--timeout` 可覆盖），最后汇总健康地址。
+长驻进程后台化，PID 与日志落 `deploy/run/`（已被 `.gitignore` 忽略）。
+
+停止（反向顺序，幂等——重复执行不报错）：
+
+```bash
+./stop.sh       # Linux / macOS
+stop.bat        # Windows
+```
+
+- 首次启动会自动创建 `algo/.venv` 并安装依赖、安装 `web/node_modules`，耗时较长属正常
+- 幂等：已在运行的组件不会重复拉起；无 PID 文件时停止直接返回 0
+- 端口被占用、库未就绪、命令缺失均给可操作提示，并**不会**拉起任何服务
+
+常用变量（写 `deploy/.env` 或直接导出）：`SJZL_ALGO_PORT` / `SJZL_PLATFORM_PORT` / `SJZL_WEB_PORT`、
+`SJZL_DB_HOST` / `SJZL_DB_PORT` / `SJZL_DB_NAME` / `SJZL_DB_USER` / `SJZL_DB_PASSWORD`、`SJZL_RUN_DIR`。
+
+排障入口：
+
+| 场景 | 入口 |
+|---|---|
+| 某组件起不来 | `deploy/run/<组件>.log`（algo / platform / web） |
+| 脚本自身是否健康 | `bash deploy/tests/start_script_selftest.sh` |
+| 端口/环境约定 | `deploy/README.md` |
+
+### 手工逐端启动（可选，用于单点排查）
+
+```bash
+# 1) 本地 PostgreSQL（非容器；容器方式见文末）
+sudo systemctl start postgresql                          # Debian/Ubuntu
+brew services start postgresql@16                        # macOS
+# Windows: services.msc 启动 postgresql-x64-16
 
 # 2) 算法层
-cd ../algo
+cd algo
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m uvicorn app.main:app --port 8080     # GET /health
 
@@ -42,6 +90,14 @@ mvn spring-boot:run                                       # GET /api/v1/health
 # 4) 前端
 cd ../web
 npm install && npm run dev                                # http://localhost:5173
+```
+
+### 容器方式（可选，需要 Docker）
+
+```bash
+cd deploy && cp .env.example .env
+docker compose up -d postgres                 # 仅数据库
+docker compose --profile full up -d --build   # 三端全栈
 ```
 
 ## 测试
