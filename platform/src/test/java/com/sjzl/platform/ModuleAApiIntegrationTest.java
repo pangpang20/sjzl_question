@@ -169,6 +169,18 @@ class ModuleAApiIntegrationTest {
         assertThat((List<?>) payload.get("checks")).hasSize(2);
     }
 
+    @Test
+    void qualityReportExposesSixDimensions() {
+        Map<?, ?> report = rest.getForObject("/api/v1/a/quality-reports/501", Map.class);
+
+        assertThat(report.get("status")).isEqualTo("通过");
+        List<?> dimensions = (List<?>) report.get("dimensions");
+        assertThat(dimensions).hasSize(6);
+        List<String> names = dimensions.stream().map(item -> (String) ((Map<?, ?>) item).get("name")).toList();
+        assertThat(names).containsExactly("completeness", "validity", "accuracy", "uniqueness", "consistency",
+                "timeliness");
+    }
+
     private HttpEntity<Map<String, Object>> jsonEntity(Map<String, Object> body) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);

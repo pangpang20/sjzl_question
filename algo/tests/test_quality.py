@@ -139,3 +139,66 @@ def test_report_is_serializable_and_digest_stable(checker):
     assert payload["total_rows"] == 2
     assert payload["thresholds"]["null_rate_max"] == 0.05
     assert report_digest(report) == report_digest(checker.check(good_records()))
+
+def test_report_exposes_six_dimensions_in_order(checker):
+    report = checker.check(good_records())
+
+    names = [dimension.name for dimension in report.dimensions]
+    assert names == ["completeness", "validity", "accuracy", "uniqueness", "consistency", "timeliness"]
+    assert all(dimension.passed for dimension in report.dimensions)
+    assert report.as_dict()["dimensions"][0]["label"] == "完整性"
+
+
+def test_stale_occurred_at_fails_timeliness_and_blocks(checker):
+    from datetime import datetime, timezone
+
+    records = [dict(row, occurred_at="2020-01-01T00:00:00Z") for row in good_records()]
+
+    report = checker.check(records, as_of=datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+    timeliness = next(item for item in report.dimensions if item.name == "timeliness")
+    assert timeliness.passed is False
+    assert timeliness.metric["stale_count"] == 2
+    assert report.blocking is True
+    assert any("时效性" in item for item in report.failing_checks)
+
+
+def test_fresh_occurred_at_passes_timeliness(checker):
+    from datetime import datetime, timezone
+
+    records = [dict(row, occurred_at="2025-12-20T00:00:00Z") for row in good_records()]
+
+    report = checker.check(records, as_of=datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+    timeliness = next(item for item in report.dimensions if item.name == "timeliness")
+    assert timeliness.passed is True
+    assert timeliness.metric["stale_count"] == 0
+
+
+def test_accuracy_and_validity_are_split(checker):
+    negative = good_records()
+    negative[0]["amount"] = -1
+    accuracy_report = checker.check(negative)
+    accuracy = next(item for item in accuracy_report.dimensions if item.name == "accuracy")
+    validity = next(item for item in accuracy_report.dimensions if item.name == "validity")
+    assert accuracy.passed is False
+    assert accuracy.metric["value_error_count"] == 1
+    assert validity.passed is True
+
+    bad_pattern = good_records()
+    bad_pattern[0]["hs_code"] = "ABC"
+    validity_report = checker.check(bad_pattern)
+    accuracy2 = next(item for item in validity_report.dimensions if item.name == "accuracy")
+    validity2 = next(item for item in validity_report.dimensions if item.name == "validity")
+    assert validity2.passed is False
+    assert validity2.metric["format_error_count"] == 1
+    assert accuracy2.passed is True
+
+
+def test_missing_timestamp_marks_timeliness_not_applicable(checker):
+    report = checker.check(good_records())
+
+    timeliness = next(item for item in report.dimensions if item.name == "timeliness")
+    assert timeliness.passed is True
+    assert timeliness.metric["timestamp_rows"] == 0
+    assert "不适用" in timeliness.metric["note"]

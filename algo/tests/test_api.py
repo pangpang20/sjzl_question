@@ -170,6 +170,14 @@ def test_quality_check_endpoint(client):
     report = response.json()["report"]
     assert report["total_rows"] == 1
     assert isinstance(report["passed"], bool)
+    assert [item["name"] for item in report["dimensions"]] == [
+        "completeness",
+        "validity",
+        "accuracy",
+        "uniqueness",
+        "consistency",
+        "timeliness",
+    ]
 
 
 def test_plaintext_projection_endpoint_blocks_and_allows(client):
