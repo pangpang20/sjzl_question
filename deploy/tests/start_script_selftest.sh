@@ -105,8 +105,10 @@ export SJZL_START_TIMEOUT=15
 export SJZL_HEALTH_TIMEOUT=15
 export SJZL_HEALTH_INTERVAL=1
 export SJZL_STOP_TIMEOUT=5
-# 流程用例不绑定宿主机 JDK 版本（本仓库脚本只做门禁，真实 17+ 由部署机保证）
-export SJZL_JAVA_MIN_MAJOR=8
+# 自检 hermetic：仅要求桩服务真正需要的命令（python3），不再依赖宿主机 mvn/node/psql；
+# JDK 版本门禁由 2b 用假 java 桩单独验证，故流程用例把门限降到 1（任意版本均通过）。
+export SJZL_REQUIRED_CMDS="python3"
+export SJZL_JAVA_MIN_MAJOR=1
 export SJZL_ALGO_CMD="$PY $TESTS_DIR/stub_service.py $P_ALGO"
 export SJZL_PLATFORM_CMD="$PY $TESTS_DIR/stub_service.py $P_PLATFORM"
 export SJZL_WEB_CMD="$PY $TESTS_DIR/stub_service.py $P_WEB"
@@ -143,17 +145,30 @@ for tool in bash sh env date mkdir rm cat tr cut awk sed grep head tail sleep ps
     src="$(command -v "$tool" 2>/dev/null || true)"
     [ -n "$src" ] && ln -sf "$src" "$BIN_MIN/$tool"
 done
-rc="$(run_start missing_deps env PATH="$BIN_MIN" bash ./start.sh)"
+# 只要求 psql：该用例只验证「PostgreSQL 客户端缺失」这一路径，隔离宿主机是否有 mvn/node 等
+rc="$(run_start missing_deps env SJZL_REQUIRED_CMDS="psql" PATH="$BIN_MIN" bash ./start.sh)"
 assert_rc "$rc" 1 "缺少 psql/pg_isready 时退出码为 1"
 assert_contains "$WORK/missing_deps.out" "PostgreSQL 客户端" "缺失时输出 PostgreSQL 安装提示"
 assert_contains "$WORK/missing_deps.out" "sudo apt install -y postgresql" "提示含可执行的安装命令"
 [ ! -f "$SJZL_RUN_DIR/algo.pid" ] && ok "依赖缺失时未拉起任何服务" || bad "依赖缺失却写入了 PID 文件"
 
 # --------------------------------------------------------------------------- #
-# 2b. JDK 版本门禁（门限由 SJZL_JAVA_MIN_MAJOR 注入，避免依赖宿主机 JDK 版本）
+# 2b. JDK 版本门禁（用假 java 桩固定版本，不依赖宿主机 JDK 版本）
 # --------------------------------------------------------------------------- #
 echo "-- 2b. JDK 版本门禁"
-rc="$(run_start java_version env SJZL_JAVA_MIN_MAJOR=99 bash ./start.sh)"
+BIN_JAVA="$WORK/bin-java"
+mkdir -p "$BIN_JAVA"
+cat >"$BIN_JAVA/java" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "-version" ]; then
+    echo 'openjdk version "1.8.0_402"' >&2
+    echo 'OpenJDK Runtime Environment (stub)' >&2
+    exit 0
+fi
+exit 0
+STUB
+chmod +x "$BIN_JAVA/java"
+rc="$(run_start java_version env SJZL_REQUIRED_CMDS="python3" PATH="$BIN_JAVA:$PATH" SJZL_JAVA_MIN_MAJOR=99 bash ./start.sh)"
 assert_rc "$rc" 1 "JDK 版本低于门限时退出码为 1"
 assert_contains "$WORK/java_version.out" "JDK 版本过低" "输出 JDK 版本不足的可读错误"
 
