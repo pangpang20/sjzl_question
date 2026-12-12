@@ -20,6 +20,7 @@ deploy/run/
 .pytest_cache/
 .mypy_cache/
 npm-debug.log*
+web/vite.config.ts.timestamp-*.mjs
 
 # 本地工具链（JDK / Maven / npm 缓存，体积大且与项目无关）
 .toolchain/

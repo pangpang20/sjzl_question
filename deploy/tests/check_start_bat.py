@@ -13,7 +13,10 @@
   6. 返回码极性：:component_running 约定「运行中返回 0、未运行返回 1」，其两个调用点
      （:check_port / :start_component）必须用 `if not errorlevel 1` 判「运行中→跳过」；
      写成 `if errorlevel 1`（= ERRORLEVEL>=1）会把「未运行」误判为已运行、跳过首次启动；
-  7. :check_port 在「未运行但端口被外部占用」时必须落到 ERROR 分支。
+  7. :check_port 在「未运行但端口被外部占用」时必须落到 ERROR 分支；
+  8. 批处理为纯 ASCII（中文 Windows 的 cmd 按 GBK 解析 UTF-8 会把字节拆成命令分隔符）；
+  9. psql 从必需命令中移除（探活回落 pg_isready/TCP），首次 venv/npm 安装存在，
+     Maven settings 可探测，SJZL_STAY 保活开关存在。
 
 用法：python3 check_start_bat.py <start.bat>
 输出：每行 `OK|FAIL\t描述\t细节`；存在 FAIL 时退出码 1。
@@ -172,9 +175,9 @@ def main():
             emit("OK", "SC_DIR(ROOT\\algo) + 默认解释器路径 = %s（无重复 algo 目录）" % resolved)
 
     # ---- 6. 残留 PID 分支：进程已退出 → 清理后启动 ----
-    dead_idx, dead_line = find(body, r"残留 PID 文件")
+    dead_idx, dead_line = find(body, r"stale PID file")
     if dead_line is None:
-        emit("FAIL", ":start_component 含「PID 文件存在但进程已退出 → 清理后启动」分支", "未找到「残留 PID 文件」分支")
+        emit("FAIL", ":start_component 含「PID 文件存在但进程已退出 → 清理后启动」分支", "未找到「stale PID file」分支")
         fails += 1
     else:
         emit("OK", ":start_component 含「PID 文件存在但进程已退出 → 清理后启动」分支")
@@ -185,7 +188,7 @@ def main():
         emit("FAIL", ":start_component 含「PID 存活但端口未响应 → 先回收残留再启动」分支", "未找到 call :kill_residue")
         fails += 1
     else:
-        warn_idx, warn_line = find(body, r"但端口 %SC_PORT% 未响应")
+        warn_idx, warn_line = find(body, r"but port %SC_PORT% is not responding")
         if warn_line is None:
             emit("FAIL", "残留进程分支带可读告警（端口未响应）", "未找到告警文案")
             fails += 1
@@ -279,11 +282,50 @@ def main():
     cp_start, cp_body = section(lines, ":check_port")
     if cp_body:
         cp_call_idx, _ = find(cp_body, r"call :component_running")
-        err_idx, err_line = find(cp_body, r"\[ERROR\] 端口", start=(cp_call_idx or 0))
+        err_idx, err_line = find(cp_body, r"\[ERROR\] port", start=(cp_call_idx or 0))
         if err_line is not None:
             emit("OK", ":check_port 未运行但端口被外部占用时进入 ERROR 分支")
         else:
-            emit("FAIL", ":check_port 端口被外部占用时必须进入 ERROR 分支", "未找到「[ERROR] 端口」行")
+            emit("FAIL", ":check_port 端口被外部占用时必须进入 ERROR 分支", "未找到「[ERROR] port」行")
+            fails += 1
+
+    # ---- 13. 纯 ASCII：中文 Windows cmd 按 GBK 解析 UTF-8 中文会把字节拆成命令 ----
+    try:
+        raw = open(path, "rb").read()
+        bad = [b for b in raw if b > 127]
+        if bad:
+            emit("FAIL", "start.bat 为纯 ASCII（避免 GBK 代码页拆行）", "%d 个非 ASCII 字节" % len(bad))
+            fails += 1
+        else:
+            emit("OK", "start.bat 为纯 ASCII（避免中文 Windows GBK 拆行）")
+    except OSError as exc:
+        emit("FAIL", "start.bat 为纯 ASCII", str(exc))
+        fails += 1
+
+    # ---- 14. psql 可选 + 首次依赖安装 + Maven settings + 保活开关 ----
+    req_idx, req_line = find(lines, r'if not defined SJZL_REQUIRED_CMDS set "SJZL_REQUIRED_CMDS=')
+    if req_line and "psql" not in req_line:
+        emit("OK", "psql 不在必需命令列表（探活回落 pg_isready/TCP）")
+    else:
+        emit("FAIL", "psql 必须从必需命令列表移除", "当前行：%s" % (req_line or "缺失"))
+        fails += 1
+
+    for marker, desc in (
+        (r"call %SJZL_PYTHON_CMD% -m venv \.venv", "algo 首次创建 venv"),
+        (r"\.venv\\Scripts\\python\.exe -m pip install -q -r requirements-dev\.txt", "algo 首次安装 Python 依赖"),
+        (r"call npm install --package-lock=false", "web 首次安装前端依赖（--package-lock=false 规避 EPERM）"),
+        (r"set MAVEN_SETTINGS_ARG=-s", "Maven settings 参数可注入"),
+        (r"if /I \"%SJZL_STAY%\"==\"1\" goto :stay", "SJZL_STAY 保活开关"),
+        (r"echo\(%JM%\| findstr /r", "JDK 版本门禁用 echo( 避免尾随空格误判"),
+        (r"\^\(pg_isready\^\)", "块内 echo 的括号已转义，避免提前闭合代码块"),
+        (r"LOCALAPPDATA", "运行态目录默认落在用户目录，规避仓库目录 ACL 限制"),
+        (r"-Dsjzl.build.directory=", "Maven 构建目录可重定向"),
+        (r"-Dspring-boot.run.fork=false", "平台层禁用 fork，避免脱离控制台的子进程退出"),
+    ):
+        if any(re.search(marker, line) for line in lines):
+            emit("OK", desc)
+        else:
+            emit("FAIL", desc, "未找到标记 %s" % marker)
             fails += 1
 
     print("")

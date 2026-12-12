@@ -18,6 +18,12 @@ stop.bat
 健康轮询（默认 60s，`./start.sh --timeout 120` 可覆盖），最后汇总健康地址。长驻进程后台化，
 PID 与日志落 `deploy/run/`（已被 `.gitignore` 忽略）。
 
+> Windows 实机补充：`start.bat` / `stop.bat` 为纯 ASCII 文本（中文 Windows 的 cmd 按 GBK 解析 UTF-8
+> 会把字节拆成命令），默认把运行态写到 `%LOCALAPPDATA%\sjzl_question\run`（可用 `SJZL_RUN_DIR`
+> 覆盖），以规避部分目录禁止覆盖已有文件；`psql` 为可选项，探活走 `pg_isready` 或 TCP；
+> 自动探测 `%USERPROFILE%\.m2\settings-aliyun.xml` 作为 Maven 镜像，平台层使用
+> `-Dspring-boot.run.fork=false` 避免脱离控制台的子进程退出；`SJZL_STAY=1` 可让监督进程前台常驻。
+
 ### 前置依赖
 
 | 依赖 | 版本 | 安装提示（缺失时脚本自动打印同样的指引） |
@@ -51,7 +57,12 @@ PID 与日志落 `deploy/run/`（已被 `.gitignore` 忽略）。
 | `SJZL_START_TIMEOUT` / `SJZL_HEALTH_TIMEOUT` / `SJZL_STOP_TIMEOUT` | 90 / 60 / 20 秒 | 端口就绪 / 健康轮询 / 停止等待 |
 | `SJZL_JAVA_MIN_MAJOR` | 17 | JDK 版本门限（仅特殊环境才应下调） |
 | `SJZL_ALGO_CMD` / `SJZL_PLATFORM_CMD` / `SJZL_WEB_CMD` | 真实启动命令 | 测试 seam：替换组件启动命令（自检用桩服务） |
-| `SJZL_DB_PROBE_CMD` | 空（用 `pg_isready`，缺失回落 TCP 探活） | 测试 seam：替换数据库探活命令 |
+| `SJZL_DB_PROBE_CMD` | 空（用 `pg_isready`，缺失回落 TCP 探活） | 测试 seam：替换数据库探活命令（仅 `start.sh`） |
+| `SJZL_REQUIRED_CMDS` | `python java mvn node npm`（Windows，psql 可选） | 覆盖必需命令列表 |
+| `SJZL_PYTHON_CMD` / `SJZL_PIP_INDEX_URL` | `python` / 未设置 | 首次建 venv 的解释器与 pip 镜像 |
+| `SJZL_MAVEN_SETTINGS` | 探测 `%USERPROFILE%\.m2\settings-aliyun.xml` | Maven settings.xml |
+| `SJZL_WEB_INSTALL_CMD` | `npm install --package-lock=false` | 首次前端安装命令 |
+| `SJZL_STAY` | 空 | `1` 时 `start.bat` 前台常驻 |
 
 ## 服务与端口
 
