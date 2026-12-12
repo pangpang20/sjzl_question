@@ -60,7 +60,8 @@ stop.bat        # Windows
 - 端口被占用、库未就绪、命令缺失均给可操作提示，并**不会**拉起任何服务
 - Windows（`start.bat`）：纯 ASCII 脚本，`psql` 可选；自动装 Python venv 与前端依赖，
   自动探测 Maven 镜像并把构建目录重定向到用户目录；运行态默认在
-  `%LOCALAPPDATA%\sjzl_question\run`，`SJZL_STAY=1` 可让监督进程前台常驻（详见 `deploy/README.md`）
+  `%LOCALAPPDATA%\sjzl_question\run`。启动完成（三端健康检查通过）后脚本直接退出，
+  服务在后台常驻，停服务用 `stop.bat`（详见 `deploy/README.md`）
 
 常用变量（写 `deploy/.env` 或直接导出）：`SJZL_ALGO_PORT` / `SJZL_PLATFORM_PORT` / `SJZL_WEB_PORT`、
 `SJZL_DB_HOST` / `SJZL_DB_PORT` / `SJZL_DB_NAME` / `SJZL_DB_USER` / `SJZL_DB_PASSWORD`、`SJZL_RUN_DIR`。

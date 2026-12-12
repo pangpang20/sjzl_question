@@ -22,7 +22,8 @@ PID 与日志落 `deploy/run/`（已被 `.gitignore` 忽略）。
 > 会把字节拆成命令），默认把运行态写到 `%LOCALAPPDATA%\sjzl_question\run`（可用 `SJZL_RUN_DIR`
 > 覆盖），以规避部分目录禁止覆盖已有文件；`psql` 为可选项，探活走 `pg_isready` 或 TCP；
 > 自动探测 `%USERPROFILE%\.m2\settings-aliyun.xml` 作为 Maven 镜像，平台层使用
-> `-Dspring-boot.run.fork=false` 避免脱离控制台的子进程退出；`SJZL_STAY=1` 可让监督进程前台常驻。
+> `-Dspring-boot.run.fork=false` 避免脱离控制台的子进程退出。三端健康检查通过后
+> `start.bat` 直接退出（退出码 0），服务在后台常驻；停止请用 `stop.bat`。
 
 ### 前置依赖
 
@@ -62,7 +63,6 @@ PID 与日志落 `deploy/run/`（已被 `.gitignore` 忽略）。
 | `SJZL_PYTHON_CMD` / `SJZL_PIP_INDEX_URL` | `python` / 未设置 | 首次建 venv 的解释器与 pip 镜像 |
 | `SJZL_MAVEN_SETTINGS` | 探测 `%USERPROFILE%\.m2\settings-aliyun.xml` | Maven settings.xml |
 | `SJZL_WEB_INSTALL_CMD` | `npm install --package-lock=false` | 首次前端安装命令 |
-| `SJZL_STAY` | 空 | `1` 时 `start.bat` 前台常驻 |
 
 ## 服务与端口
 

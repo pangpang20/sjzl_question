@@ -16,7 +16,8 @@
   7. :check_port 在「未运行但端口被外部占用」时必须落到 ERROR 分支；
   8. 批处理为纯 ASCII（中文 Windows 的 cmd 按 GBK 解析 UTF-8 会把字节拆成命令分隔符）；
   9. psql 从必需命令中移除（探活回落 pg_isready/TCP），首次 venv/npm 安装存在，
-     Maven settings 可探测，SJZL_STAY 保活开关存在。
+     Maven settings 可探测；启动成功后脚本必须直接退出（无前台保活循环），
+     且服务在后台常驻、由 stop.bat 负责停止。
 
 用法：python3 check_start_bat.py <start.bat>
 输出：每行 `OK|FAIL\t描述\t细节`；存在 FAIL 时退出码 1。
@@ -302,7 +303,7 @@ def main():
         emit("FAIL", "start.bat 为纯 ASCII", str(exc))
         fails += 1
 
-    # ---- 14. psql 可选 + 首次依赖安装 + Maven settings + 保活开关 ----
+    # ---- 14. psql 可选 + 首次依赖安装 + Maven settings + 启动后退出 ----
     req_idx, req_line = find(lines, r'if not defined SJZL_REQUIRED_CMDS set "SJZL_REQUIRED_CMDS=')
     if req_line and "psql" not in req_line:
         emit("OK", "psql 不在必需命令列表（探活回落 pg_isready/TCP）")
@@ -315,7 +316,7 @@ def main():
         (r"\.venv\\Scripts\\python\.exe -m pip install -q -r requirements-dev\.txt", "algo 首次安装 Python 依赖"),
         (r"call npm install --package-lock=false", "web 首次安装前端依赖（--package-lock=false 规避 EPERM）"),
         (r"set MAVEN_SETTINGS_ARG=-s", "Maven settings 参数可注入"),
-        (r"if /I \"%SJZL_STAY%\"==\"1\" goto :stay", "SJZL_STAY 保活开关"),
+        (r"startup complete; services keep running in background; this script exits\.", "启动完成后打印退出提示"),
         (r"echo\(%JM%\| findstr /r", "JDK 版本门禁用 echo( 避免尾随空格误判"),
         (r"\^\(pg_isready\^\)", "块内 echo 的括号已转义，避免提前闭合代码块"),
         (r"LOCALAPPDATA", "运行态目录默认落在用户目录，规避仓库目录 ACL 限制"),
@@ -327,6 +328,43 @@ def main():
         else:
             emit("FAIL", desc, "未找到标记 %s" % marker)
             fails += 1
+
+    # ---- 15. 启动成功后必须退出：不得有前台保活循环或 SJZL_STAY 开关 ----
+    banned = []
+    for label, pattern in (
+        ("SJZL_STAY 开关", r"SJZL_STAY"),
+        (":stay 保活子过程", r"^\s*:stay\b"),
+        ("goto :stay 跳转", r"goto\s+:stay\b"),
+        ("ping 保活循环", r"ping -n \d+ 127\.0\.0\.1 >nul 2>nul\s*\r?$\n\s*goto :stay"),
+    ):
+        hit = next((i for i, l in enumerate(lines) if re.search(pattern, l)), None)
+        if hit is not None:
+            banned.append((label, hit + 1))
+    # 多行循环模式单独判定（逐行扫描抓不到跨行结构）
+    if re.search(r":stay_loop[\s\S]{0,200}goto :stay_loop", "\n".join(lines)):
+        banned.append((":stay_loop 循环", 0))
+    if banned:
+        emit(
+            "FAIL",
+            "启动成功后脚本必须退出：不得残留前台保活循环",
+            ", ".join("%s@%d" % (n, ln) for n, ln in banned),
+        )
+        fails += 1
+    else:
+        emit("OK", "无 SJZL_STAY / :stay 保活逻辑（启动完成后脚本直接退出）")
+
+    summary_idx, _ = find(lines, r"== Started \(all health checks passed\) ==")
+    if summary_idx is None:
+        emit("FAIL", "存在启动完成汇总输出", "未找到 == Started 汇总行")
+        fails += 1
+    else:
+        tail = lines[summary_idx:]
+        exit_idx = next((i for i, l in enumerate(tail) if re.match(r"\s*exit /b 0\s*$", l)), None)
+        if exit_idx is None or exit_idx > 25:
+            emit("FAIL", "汇总输出后随即 exit /b 0（启动完成即退出）", "exit /b 0 缺失或距汇总过远")
+            fails += 1
+        else:
+            emit("OK", "启动汇总后 exit /b 0（脚本退出，服务后台常驻）")
 
     print("")
     print("结构化门禁：FAIL=%d" % fails)

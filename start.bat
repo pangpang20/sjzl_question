@@ -4,7 +4,10 @@ rem  sjzl_question one-click start (Windows / non-container)
 rem
 rem  Order: PostgreSQL probe -> algo(8080) -> platform(8081) -> web(5173)
 rem  Aligned with start.sh: preflight -> background spawn -> port ready ->
-rem  health poll -> summary. Runtime: deploy\run\<component>.pid / .log
+rem  health poll -> summary. Runtime: %LOCALAPPDATA%\sjzl_question\run
+rem
+rem  The script exits as soon as all health checks pass; the services keep
+rem  running in the background. Use stop.bat to stop them.
 rem
 rem  Usage: start.bat [--help] [--timeout <seconds>]
 rem
@@ -201,7 +204,8 @@ echo   web         http://localhost:%SJZL_WEB_PORT%/
 echo.
 echo   Logs: %SJZL_RUN_DIR%\*.log
 echo   Stop: stop.bat
-if /I "%SJZL_STAY%"=="1" goto :stay
+echo.
+echo [INFO] startup complete; services keep running in background; this script exits.
 exit /b 0
 
 :fail_cleanup
@@ -213,12 +217,6 @@ exit /b 1
 rem ===========================================================================
 rem  Subroutines
 rem ===========================================================================
-
-:stay
-echo [INFO] stay mode: supervisor keeps running; press Ctrl+C to exit
-:stay_loop
-ping -n 6 127.0.0.1 >nul 2>nul
-goto :stay_loop
 
 :usage
 echo Usage: start.bat [options]
@@ -234,8 +232,10 @@ echo   SJZL_PYTHON_CMD      python executable used to create the venv
 echo   SJZL_PIP_INDEX_URL   pip index URL for first-time install
 echo   SJZL_MAVEN_SETTINGS  Maven settings.xml, auto-detects settings-aliyun.xml
 echo   SJZL_WEB_INSTALL_CMD override frontend install command
-echo   SJZL_STAY=1          keep the supervisor alive in foreground
 echo   SJZL_DB_* / SJZL_ALGO_PORT / SJZL_PLATFORM_PORT / SJZL_WEB_PORT
+echo.
+echo Note: this script exits after health checks pass; services keep running
+echo       in the background. Run stop.bat to stop them.
 echo Stop all services: stop.bat
 exit /b 0
 

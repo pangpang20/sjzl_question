@@ -394,7 +394,16 @@ assert_contains "$ROOT/start.bat" 'set "HTTP_CODE="' "start.bat 健康检查前�
 assert_contains "$ROOT/start.bat" "SJZL_REQUIRED_CMDS" "start.bat 必需命令可配置（psql 可选）"
 assert_contains "$ROOT/start.bat" "--package-lock=false" "start.bat 首次安装前端依赖规避 lock 文件覆盖"
 assert_contains "$ROOT/start.bat" "SJZL_MAVEN_SETTINGS" "start.bat 支持 Maven settings 镜像注入"
-assert_contains "$ROOT/start.bat" "SJZL_STAY" "start.bat 支持前台保活模式"
+if grep -nE 'SJZL_STAY|:stay(_loop)?\b|goto :stay' "$ROOT/start.bat" 2>/dev/null; then
+    bad "start.bat 不得保留前台保活循环（启动完成应直接退出，服务后台常驻）"
+else
+    ok "start.bat 无保活循环（启动完成后脚本直接退出）"
+fi
+if grep -qF -- "this script exits" "$ROOT/start.bat" 2>/dev/null; then
+    ok "start.bat 启动完成后输出退出提示"
+else
+    bad "start.bat 缺少启动完成后的退出提示"
+fi
 assert_contains "$ROOT/stop.bat" "taskkill" "stop.bat 用 taskkill 停止进程"
 
 # --------------------------------------------------------------------------- #
