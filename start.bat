@@ -145,7 +145,10 @@ if errorlevel 1 exit /b 1
 rem ------------------------------------------------------------------ 启动
 echo [INFO] 开始按依赖顺序启动：algo(%SJZL_ALGO_PORT%) -^> platform(%SJZL_PLATFORM_PORT%) -^> web(%SJZL_WEB_PORT%)
 
-if not defined SJZL_ALGO_CMD set "SJZL_ALGO_CMD=algo\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port %SJZL_ALGO_PORT%"
+rem 注意：启动器（:start_component）会先 cd /d "%SC_DIR%"（SC_DIR=%ROOT%\algo），
+rem 故此处的解释器路径必须相对 algo 目录写 .venv\Scripts\python.exe，
+rem 写成 algo\.venv\... 会被解析成 <repo>\algo\algo\.venv\...（Windows 报「系统找不到指定的路径」）。
+if not defined SJZL_ALGO_CMD set "SJZL_ALGO_CMD=.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port %SJZL_ALGO_PORT%"
 if not defined SJZL_PLATFORM_CMD set "SJZL_PLATFORM_CMD=mvn -q spring-boot:run"
 if not defined SJZL_WEB_CMD set "SJZL_WEB_CMD=npm run dev -- --port %SJZL_WEB_PORT% --strictPort"
 
@@ -319,6 +322,28 @@ if errorlevel 1 (
     echo [INFO] %SC_NAME%：已在运行，跳过启动
     exit /b 0
 )
+
+rem 残留处理（与 start.sh 235-243「PID 文件存在但进程已退出 / 残留进程」分支对齐）：
+rem   ① PID 文件存在但进程已退出 → 先清理 PID 文件与启动器，避免陈旧记录影响后续幂等判断；
+rem   ② PID 仍存活但端口未监听 → 属上次启动残留，先回收进程树再启动，避免重复拉起/端口冲突。
+set "SC_OLD_PID="
+if exist "%SJZL_RUN_DIR%\%SC_NAME%.pid" set /p SC_OLD_PID=<"%SJZL_RUN_DIR%\%SC_NAME%.pid"
+if defined SC_OLD_PID (
+    call :pid_alive !SC_OLD_PID!
+    if errorlevel 1 (
+        echo [INFO] %SC_NAME%：残留 PID 文件（PID !SC_OLD_PID! 已退出），清理后继续
+    ) else (
+        echo [WARN] %SC_NAME%：存在残留进程 PID !SC_OLD_PID!，但端口 %SC_PORT% 未响应，先清理再启动
+        call :kill_residue !SC_OLD_PID! %SC_NAME%
+        if errorlevel 1 (
+            echo [ERROR] %SC_NAME%：残留进程清理失败（PID !SC_OLD_PID!）
+            exit /b 1
+        )
+    )
+    del /q "%SJZL_RUN_DIR%\%SC_NAME%.pid" 2>nul
+    del /q "%SJZL_RUN_DIR%\%SC_NAME%.cmd" 2>nul
+)
+
 if not exist "%SC_DIR%" (
     echo [ERROR] %SC_NAME%：工作目录不存在 %SC_DIR%
     exit /b 1
@@ -420,6 +445,23 @@ exit /b 0
 rem %1=pid；存活返回 0，否则 1
 tasklist /FI "PID eq %~1" 2>nul | findstr /R /C:" %~1 " >nul
 exit /b %errorlevel%
+
+:kill_residue
+rem %1=pid %2=name；回收残留进程树并等待退出（最多约 5s）；仍在运行返回 1
+set "KR_PID=%~1"
+set "KR_NAME=%~2"
+taskkill /PID %KR_PID% /T /F >nul 2>nul
+set /a KR_TRIES=0
+:kill_residue_wait
+call :pid_alive %KR_PID%
+if errorlevel 1 (
+    echo [INFO] %KR_NAME%：残留进程 PID %KR_PID% 已回收
+    exit /b 0
+)
+set /a KR_TRIES+=1
+if !KR_TRIES! GEQ 5 exit /b 1
+ping -n 2 127.0.0.1 >nul 2>nul
+goto :kill_residue_wait
 
 :component_running
 rem %1=name %2=port；PID 存活且端口监听才视为运行中
