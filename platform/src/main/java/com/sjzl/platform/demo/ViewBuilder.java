@@ -79,12 +79,13 @@ public class ViewBuilder {
                         .divide(BigDecimal.valueOf(batch.candidatePairs()), 1, RoundingMode.HALF_UP);
         return new Views.PprlBatchView(batch.id(), batch.name(), batch.blockKeys(), batch.bfQgram(),
                 batch.bfHashCount(), batch.epsilon(), batch.status(), batch.candidatePairs(), batch.matchedPairs(),
-                rate, batch.createdAt(), batch.finishedAt());
+                rate, batch.createdAt(), batch.finishedAt(), batch.ingestBatchRef());
     }
 
     public Views.CandidatePairView pair(Models.CandidatePair pair) {
         return new Views.CandidatePairView(pair.id(), pair.leftEntityId(), pair.rightEntityId(), pair.leftName(),
-                pair.rightName(), pair.similarity(), pair.decision(), pair.basis(), pair.createdAt());
+                pair.rightName(), pair.similarity(), pair.decision(), pair.basis(), pair.createdAt(),
+                pair.pprlBatchId());
     }
 
     public Views.WeakLabelView weakLabel(Models.WeakLabel label) {

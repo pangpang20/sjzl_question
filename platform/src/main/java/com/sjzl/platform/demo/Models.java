@@ -55,11 +55,12 @@ public final class Models {
 
     public record PprlBatch(long id, String name, String blockKeys, int bfQgram, int bfHashCount,
                             BigDecimal epsilon, String status, int candidatePairs, int matchedPairs,
-                            LocalDateTime createdAt, LocalDateTime finishedAt) {
+                            LocalDateTime createdAt, LocalDateTime finishedAt, String ingestBatchRef) {
     }
 
     public record CandidatePair(long id, long leftEntityId, long rightEntityId, String leftName, String rightName,
-                                BigDecimal similarity, String decision, String basis, LocalDateTime createdAt) {
+                                BigDecimal similarity, String decision, String basis, LocalDateTime createdAt,
+                                long pprlBatchId) {
     }
 
     public record WeakLabel(long id, String name, String rule, BigDecimal coverage, BigDecimal accuracy,

@@ -314,6 +314,58 @@ export interface ProfilePayload {
   timeline: { time: string; type: string; title: string }[]
 }
 
+/** ------------------------------ 样例使用（A–E 端到端引导） ------------------------------ */
+
+export interface SampleModuleSummary {
+  module: string
+  title: string
+  description: string
+  /** 访问该模块样例所需的资源权限（后端按登录主体过滤） */
+  permission: string
+  steps: number
+  prerequisite: string
+}
+
+export interface SampleStep {
+  module: string
+  index: number
+  key: string
+  title: string
+  /** 使用步骤说明 */
+  instruction: string
+  /** 示例输入（可一键填入页面表单/筛选） */
+  input: Record<string, unknown>
+  /** 预期输出快照（后端固定，仅用于对照） */
+  expected: Record<string, unknown>
+}
+
+export interface SampleModuleDetail {
+  module: string
+  title: string
+  description: string
+  permission: string
+  prerequisite: string
+  chain_hint: string
+  steps: SampleStep[]
+}
+
+export interface SampleStepRun {
+  chain_id: string
+  module: string
+  index: number
+  step: string
+  title: string
+  input: Record<string, unknown>
+  expected: Record<string, unknown>
+  /** 后端真实结果（禁止前端硬编码） */
+  actual: Record<string, unknown>
+  matched: boolean
+  chain: Record<string, unknown>
+  next_step: string | null
+  next_module: string | null
+  executed_at: string
+}
+
 /** 数据源展示名（PRD §8）。 */
 export const SOURCE_LABELS: Record<string, string> = {
   customs_declaration: '出口报关',

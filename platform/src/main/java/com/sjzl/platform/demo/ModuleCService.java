@@ -53,7 +53,7 @@ public class ModuleCService {
         }
         Models.CandidatePair updated = new Models.CandidatePair(id, existing.leftEntityId(),
                 existing.rightEntityId(), existing.leftName(), existing.rightName(), existing.similarity(),
-                decision, "人工复核调整", existing.createdAt());
+                decision, "人工复核调整", existing.createdAt(), existing.pprlBatchId());
         store.candidatePairs.put(id, updated);
         auditService.record("CANDIDATE_DECISION", user.username(), "candidate_pair=" + id, null,
                 Map.of("decision", decision));
@@ -124,7 +124,7 @@ public class ModuleCService {
             }
             store.candidatePairs.put(pair.id(), new Models.CandidatePair(pair.id(), pair.leftEntityId(),
                     pair.rightEntityId(), pair.leftName(), pair.rightName(), similarity, decision,
-                    "自动重判（阈值 0.85 / 0.60）", pair.createdAt()));
+                    "自动重判（阈值 0.85 / 0.60）", pair.createdAt(), pair.pprlBatchId()));
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("total", all.size());

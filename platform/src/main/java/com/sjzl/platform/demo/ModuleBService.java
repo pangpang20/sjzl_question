@@ -54,7 +54,7 @@ public class ModuleBService {
         long id = store.nextId();
         Models.PprlBatch batch = new Models.PprlBatch(id, request.name(),
                 request.blockKeys() == null ? "name_prefix,region_code" : request.blockKeys(),
-                qgram, hashCount, epsilon, "DRAFT", 0, 0, LocalDateTime.now(), null);
+                qgram, hashCount, epsilon, "DRAFT", 0, 0, LocalDateTime.now(), null, null);
         store.pprlBatches.put(id, batch);
         auditService.record("PPRL_BATCH_CREATE", user.username(), "pprl_batch=" + id, epsilon,
                 Map.of("block_keys", batch.blockKeys(), "bf_qgram", qgram, "bf_hash_count", hashCount));
@@ -71,7 +71,8 @@ public class ModuleBService {
                 request.bfHashCount() == null ? existing.bfHashCount() : request.bfHashCount(),
                 request.epsilon() == null ? existing.epsilon() : request.epsilon(),
                 "DRAFT".equals(existing.status()) ? "DRAFT" : existing.status(),
-                existing.candidatePairs(), existing.matchedPairs(), existing.createdAt(), existing.finishedAt());
+                existing.candidatePairs(), existing.matchedPairs(), existing.createdAt(), existing.finishedAt(),
+                existing.ingestBatchRef());
         store.pprlBatches.put(id, updated);
         auditService.record("PPRL_BATCH_UPDATE", user.username(), "pprl_batch=" + id, updated.epsilon(),
                 Map.of("bf_qgram", updated.bfQgram()));
@@ -97,7 +98,7 @@ public class ModuleBService {
                 .setScale(0, RoundingMode.HALF_UP).intValue();
         Models.PprlBatch finished = new Models.PprlBatch(id, existing.name(), existing.blockKeys(),
                 existing.bfQgram(), existing.bfHashCount(), existing.epsilon(), "SUCCEEDED", candidates, matched,
-                existing.createdAt(), LocalDateTime.now());
+                existing.createdAt(), LocalDateTime.now(), existing.ingestBatchRef());
         store.pprlBatches.put(id, finished);
         auditService.record("PPRL_BATCH_RUN", user.username(), "pprl_batch=" + id, existing.epsilon(),
                 Map.of("candidate_pairs", candidates, "matched_pairs", matched));

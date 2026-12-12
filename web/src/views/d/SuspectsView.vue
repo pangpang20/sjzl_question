@@ -3,12 +3,14 @@ import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
+import SampleGuide from '@/components/SampleGuide.vue'
 import CrudTable from '@/components/CrudTable.vue'
 import CrudDialog from '@/components/CrudDialog.vue'
 import RiskTag from '@/components/RiskTag.vue'
 import MaskedCell from '@/components/MaskedCell.vue'
 import { ApiError, createApi } from '@/api/client'
 import { hasPermission } from '@/auth/session'
+import { SAMPLE_MODULE_ROUTES } from '@/samples/routes'
 import type { ReviewFeedback, Suspect } from '@/types'
 
 const api = createApi()
@@ -149,6 +151,28 @@ async function remove(row: Suspect) {
   }
 }
 
+// 样例使用：把示例筛选条件回填到既有筛选项后重新加载，不改变核查操作路径
+function sampleRoute(module: string): string {
+  return SAMPLE_MODULE_ROUTES[module]
+}
+
+function onSampleNavigate(target: { module: string; path: string }) {
+  router.push(target.path)
+}
+
+async function applySampleInput(input: Record<string, unknown>) {
+  const hasRiskMin = typeof input.risk_min === 'number'
+  const hasStatus = typeof input.status === 'string'
+  if (!hasRiskMin && !hasStatus) {
+    ElMessage.info('该步骤示例仅用于说明价格异常口径，当前页面没有可回填字段')
+    return
+  }
+  if (hasRiskMin) filter.risk_min = input.risk_min as number
+  if (hasStatus) filter.status = input.status as string
+  ElMessage.success('样例筛选条件已填入')
+  await load()
+}
+
 onMounted(load)
 </script>
 
@@ -170,6 +194,8 @@ onMounted(load)
         <el-button :disabled="!hasPermission('d:create')" type="primary" @click="openCreate">新增嫌疑</el-button>
       </template>
     </PageHeader>
+
+    <SampleGuide module="d" :route-for="sampleRoute" @fill="applySampleInput" @navigate="onSampleNavigate" />
 
     <CrudTable :columns="columns" :rows="rows as unknown as Record<string, unknown>[]" :loading="loading"
       empty-text="暂无嫌疑记录" search-placeholder="按企业名搜索">
