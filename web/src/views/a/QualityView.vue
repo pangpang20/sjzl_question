@@ -8,6 +8,7 @@ import CrudDialog from '@/components/CrudDialog.vue'
 import { ApiError, createApi } from '@/api/client'
 import { hasPermission } from '@/auth/session'
 import { SOURCE_LABELS, type QualityReport } from '@/types'
+import { formatMetric } from './qualityMetric'
 
 const api = createApi()
 const router = useRouter()
@@ -179,7 +180,7 @@ onMounted(load)
 <template>
   <div class="page">
     <PageHeader title="质量报告" tag="A3"
-      description="六维度（完整/有效/准确/唯一/一致/时效）检查；结论为「阻断」的批次不得进入对齐，可一键阻断并登记原因。">
+      description="六维度（完整/有效/准确/唯一/一致/时效）检查；阻断用于登记该批次不可放行，原因留痕可查。阻断仅作用于平台质量报告状态，算法流水线闸门仍以 /pipeline/standardize 的质量检查结论为准。">
       <template #actions>
         <el-select v-model="filter.status" clearable placeholder="全部结论" style="width: 140px" @change="load">
           <el-option label="通过" value="通过" />
@@ -233,7 +234,9 @@ onMounted(load)
             <el-tag :type="row.passed ? 'success' : 'danger'">{{ row.passed ? '通过' : '不达标' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="metric" label="指标" min-width="200" />
+        <el-table-column prop="metric" label="指标" min-width="200">
+          <template #default="{ row }">{{ formatMetric(row.metric) }}</template>
+        </el-table-column>
         <el-table-column prop="failure_reason" label="失败原因" min-width="200" />
       </el-table>
     </el-dialog>

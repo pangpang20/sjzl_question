@@ -98,7 +98,8 @@ export interface QualityDimension {
   name: string
   label: string
   passed: boolean
-  metric: string
+  // 与算法层 report.dimensions 同构：指标一律为 JSON 对象（非字符串）
+  metric: Record<string, unknown>
   failure_reason: string
 }
 
