@@ -57,7 +57,7 @@ if not defined SJZL_START_TIMEOUT set "SJZL_START_TIMEOUT=90"
 if not defined SJZL_HEALTH_TIMEOUT set "SJZL_HEALTH_TIMEOUT=60"
 
 if not defined SJZL_DB_URL set "SJZL_DB_URL=jdbc:postgresql://%SJZL_DB_HOST%:%SJZL_DB_PORT%/%SJZL_DB_NAME%"
-if not defined SJZL_DB_PASSWORD set "SJZL_DB_PASSWORD=sjzl_dev_password"
+rem 口令不在此处硬编码：由 deploy\.env 提供，未提供时平台层使用其自身默认值
 if not defined SJZL_ALGO_BASE_URL set "SJZL_ALGO_BASE_URL=http://127.0.0.1:%SJZL_ALGO_PORT%"
 if not defined SJZL_PLATFORM_URL set "SJZL_PLATFORM_URL=http://127.0.0.1:%SJZL_PLATFORM_PORT%"
 set "SERVER_PORT=%SJZL_PLATFORM_PORT%"

@@ -140,7 +140,7 @@ sjzl_prepare_run_dir || sjzl_die "运行目录不可用，已中止（未拉起�
 # 平台层与前端所需变量统一导出（复用既有配置，不新增端口体系）
 export SJZL_DB_URL="${SJZL_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}}"
 export SJZL_DB_USER="$DB_USER"
-export SJZL_DB_PASSWORD="${SJZL_DB_PASSWORD:-sjzl_dev_password}"
+# 口令不在此处硬编码：由 deploy/.env（已导出）或环境变量提供，未提供时平台层使用其自身默认值
 export SJZL_ALGO_BASE_URL="${SJZL_ALGO_BASE_URL:-http://127.0.0.1:${ALGO_PORT}}"
 export SERVER_PORT="$PLATFORM_PORT"
 export SJZL_PLATFORM_URL="${SJZL_PLATFORM_URL:-http://127.0.0.1:${PLATFORM_PORT}}"
