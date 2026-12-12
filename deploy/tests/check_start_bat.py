@@ -9,7 +9,11 @@
      断言不会出现 `<repo>\\algo\\algo\\.venv\\...`；
   4. :start_component 含「PID 文件存在但进程已退出 → 清理后启动」与
      「PID 存活但端口未响应 → 先回收残留再启动」两条分支，且清理动作在拉起之前；
-  5. :kill_residue 子过程存在且用 taskkill /T /F 回收进程树并有上限等待。
+  5. :kill_residue 子过程存在且用 taskkill /T /F 回收进程树并有上限等待；
+  6. 返回码极性：:component_running 约定「运行中返回 0、未运行返回 1」，其两个调用点
+     （:check_port / :start_component）必须用 `if not errorlevel 1` 判「运行中→跳过」；
+     写成 `if errorlevel 1`（= ERRORLEVEL>=1）会把「未运行」误判为已运行、跳过首次启动；
+  7. :check_port 在「未运行但端口被外部占用」时必须落到 ERROR 分支。
 
 用法：python3 check_start_bat.py <start.bat>
 输出：每行 `OK|FAIL\t描述\t细节`；存在 FAIL 时退出码 1。
@@ -223,6 +227,63 @@ def main():
             emit("OK", ":kill_residue 有上限等待并返回失败（避免无限循环）")
         else:
             emit("FAIL", ":kill_residue 有上限等待并返回失败（避免无限循环）", "未找到 KR_TRIES 上限判断")
+            fails += 1
+
+    # ---- 10. 返回码极性：:component_running 运行中返回 0、未运行返回 1 ----
+    cr_start, cr_body = section(lines, ":component_running")
+    if not cr_body:
+        emit("FAIL", "start.bat 存在 :component_running 子过程", "未找到该 label")
+        fails += 1
+    else:
+        emit("OK", "start.bat 存在 :component_running 子过程")
+        run_ok = find(cr_body, r"if defined PORT_PID exit /b 0")[1] is not None
+        fallthrough_1 = any(re.search(r"^\s*exit /b 1\s*$", l) for l in cr_body)
+        if run_ok and fallthrough_1:
+            emit("OK", ":component_running 约定「运行中返回 0、未运行返回 1」")
+        else:
+            emit(
+                "FAIL",
+                ":component_running 约定应为「运行中返回 0、未运行返回 1」",
+                "if defined PORT_PID exit /b 0=%s, exit /b 1=%s" % (run_ok, fallthrough_1),
+            )
+            fails += 1
+
+    # ---- 11. 调用方极性：仅「运行中(0)」才跳过；if errorlevel N 表示 ERRORLEVEL>=N，必须用 if not errorlevel 1 ----
+    for label in (":check_port", ":start_component"):
+        sec_start, sec_body = section(lines, label)
+        if not sec_body:
+            emit("FAIL", "start.bat 存在 %s 子过程" % label, "")
+            fails += 1
+            continue
+        call_idx, _ = find(sec_body, r"call :component_running")
+        if call_idx is None:
+            emit("FAIL", "%s 调用 :component_running 判运行态" % label, "未找到 call :component_running")
+            fails += 1
+            continue
+        guard_idx, guard_line = find(sec_body, r"if\b.*errorlevel", start=call_idx + 1)
+        if guard_line is None:
+            emit("FAIL", "%s 在 component_running 后按 errorlevel 判运行态" % label, "未找到 errorlevel 判定")
+            fails += 1
+            continue
+        if re.search(r"\bnot\s+errorlevel\b", guard_line, re.IGNORECASE):
+            emit("OK", "%s 用 if not errorlevel 1 判「运行中→跳过」" % label)
+        else:
+            emit(
+                "FAIL",
+                "%s 必须用 if not errorlevel 1（运行中返回 0）判已运行" % label,
+                "实际 %s（if errorlevel 1 = ERRORLEVEL>=1，会把未运行误判为已运行）" % guard_line.strip(),
+            )
+            fails += 1
+
+    # ---- 12. :check_port 在「未运行但端口被外部占用」时进入 ERROR 分支 ----
+    cp_start, cp_body = section(lines, ":check_port")
+    if cp_body:
+        cp_call_idx, _ = find(cp_body, r"call :component_running")
+        err_idx, err_line = find(cp_body, r"\[ERROR\] 端口", start=(cp_call_idx or 0))
+        if err_line is not None:
+            emit("OK", ":check_port 未运行但端口被外部占用时进入 ERROR 分支")
+        else:
+            emit("FAIL", ":check_port 端口被外部占用时必须进入 ERROR 分支", "未找到「[ERROR] 端口」行")
             fails += 1
 
     print("")
