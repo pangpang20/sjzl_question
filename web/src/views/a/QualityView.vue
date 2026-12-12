@@ -8,6 +8,7 @@ import CrudDialog from '@/components/CrudDialog.vue'
 import { ApiError, createApi } from '@/api/client'
 import { hasPermission } from '@/auth/session'
 import { SOURCE_LABELS, type QualityReport } from '@/types'
+import { formatMetric } from './qualityMetric'
 
 const api = createApi()
 const router = useRouter()
@@ -18,6 +19,8 @@ const dialogVisible = ref(false)
 const submitting = ref(false)
 const editingId = ref<number | null>(null)
 const filter = reactive({ status: '', source_sys: '' })
+const dimensionVisible = ref(false)
+const dimensionReport = ref<QualityReport | null>(null)
 
 const columns = [
   { prop: 'id', label: 'ID', width: 80 },
@@ -27,7 +30,9 @@ const columns = [
   { prop: 'duplicate_rate', label: '重复率', width: 100 },
   { prop: 'total_rows', label: '总行数', width: 100 },
   { prop: 'status', label: '结论', width: 100 },
-  { prop: 'issues', label: '质量提示', minWidth: 260 },
+  { prop: 'dimensions', label: '六维度', width: 100 },
+  { prop: 'block_reason', label: '阻断原因', minWidth: 200 },
+  { prop: 'issues', label: '质量提示', minWidth: 240 },
   { prop: 'jurisdiction', label: '辖区', width: 100 },
   { prop: 'created_at', label: '生成时间', width: 170 }
 ]
@@ -106,6 +111,58 @@ async function submit() {
   }
 }
 
+function dimensionPassed(row: QualityReport): string {
+  const dimensions = row.dimensions ?? []
+  if (!dimensions.length) return '—'
+  const passed = dimensions.filter((item) => item.passed).length
+  return `${passed}/${dimensions.length}`
+}
+
+function openDimensions(row: QualityReport) {
+  dimensionReport.value = row
+  dimensionVisible.value = true
+}
+
+async function block(row: QualityReport) {
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt('请填写阻断原因（将写入审计，可查询）', '一键阻断', {
+      type: 'warning',
+      inputPlaceholder: '例：uscc 空值率超阈值，需修正后重导',
+      inputValidator: (value: string) => (value && value.trim() ? true : '阻断原因不能为空')
+    })
+    reason = result.value
+  } catch {
+    return
+  }
+  try {
+    await api.blockQualityReport(row.id, reason.trim())
+    ElMessage.success('已阻断该批次，原因已留痕')
+    await load()
+  } catch (exception) {
+    ElMessage.error(exception instanceof ApiError ? exception.message : '阻断失败')
+  }
+}
+
+async function unblock(row: QualityReport) {
+  try {
+    await ElMessageBox.confirm(`确认解除批次 ${row.batch_ref} 的阻断？`, '解除阻断', {
+      type: 'warning',
+      confirmButtonText: '解除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  try {
+    await api.unblockQualityReport(row.id, '人工复核后解除')
+    ElMessage.success('已解除阻断')
+    await load()
+  } catch (exception) {
+    ElMessage.error(exception instanceof ApiError ? exception.message : '解除阻断失败')
+  }
+}
+
 async function remove(row: QualityReport) {
   await ElMessageBox.confirm(`确认删除质量报告 ${row.batch_ref}？`, '删除确认', { type: 'warning' })
   try {
@@ -123,7 +180,7 @@ onMounted(load)
 <template>
   <div class="page">
     <PageHeader title="质量报告" tag="A3"
-      description="逐字段空值率 / 格式 / 重复 / 主键冲突检查；结论为「阻断」的批次不得进入对齐。">
+      description="六维度（完整/有效/准确/唯一/一致/时效）检查；阻断用于登记该批次不可放行，原因留痕可查。阻断仅作用于平台质量报告状态，算法流水线闸门仍以 /pipeline/standardize 的质量检查结论为准。">
       <template #actions>
         <el-select v-model="filter.status" clearable placeholder="全部结论" style="width: 140px" @change="load">
           <el-option label="通过" value="通过" />
@@ -140,11 +197,20 @@ onMounted(load)
         <el-tag v-if="column.prop === 'status'" :type="value === '通过' ? 'success' : value === '阻断' ? 'danger' : 'warning'">
           {{ value }}
         </el-tag>
+        <el-button v-else-if="column.prop === 'dimensions'" link type="primary"
+          @click="openDimensions(row as unknown as QualityReport)">
+          {{ dimensionPassed(row as unknown as QualityReport) }}
+        </el-button>
+        <span v-else-if="column.prop === 'block_reason'">{{ value || '—' }}</span>
         <span v-else-if="column.prop === 'issues'">{{ (value as string[]).length ? (value as string[]).join('；') : '—' }}</span>
         <span v-else-if="column.prop === 'source_sys'">{{ SOURCE_LABELS[String(value)] ?? value }}</span>
         <span v-else>{{ value ?? '—' }}</span>
       </template>
       <template #actions="{ row }">
+        <el-button v-if="hasPermission('a:update') && (row as unknown as QualityReport).status !== '阻断'"
+          link type="warning" @click="block(row as unknown as QualityReport)">阻断</el-button>
+        <el-button v-if="hasPermission('a:update') && (row as unknown as QualityReport).status === '阻断'"
+          link type="success" @click="unblock(row as unknown as QualityReport)">解除阻断</el-button>
         <el-button v-if="hasPermission('a:update')" link type="primary" @click="openEdit(row as unknown as QualityReport)">编辑</el-button>
         <el-button v-if="hasPermission('a:delete')" link type="danger" @click="remove(row as unknown as QualityReport)">删除</el-button>
         <el-button link @click="router.push('/a/ingest')">导入任务</el-button>
@@ -153,5 +219,26 @@ onMounted(load)
 
     <CrudDialog v-model="dialogVisible" :title="editingId ? '编辑质量报告' : '生成质量报告'"
       :fields="fields as unknown as any[]" :form="form" :submitting="submitting" @submit="submit" />
+
+    <el-dialog v-model="dimensionVisible" title="六维度质量报告" width="640px">
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="批次">{{ dimensionReport?.batch_ref ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="数据源">{{ SOURCE_LABELS[dimensionReport?.source_sys ?? ''] ?? dimensionReport?.source_sys ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="结论">{{ dimensionReport?.status ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="阻断原因">{{ dimensionReport?.block_reason || '—' }}</el-descriptions-item>
+      </el-descriptions>
+      <el-table :data="dimensionReport?.dimensions ?? []" size="small" style="margin-top: 12px">
+        <el-table-column prop="label" label="维度" width="110" />
+        <el-table-column prop="passed" label="结论" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.passed ? 'success' : 'danger'">{{ row.passed ? '通过' : '不达标' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="metric" label="指标" min-width="200">
+          <template #default="{ row }">{{ formatMetric(row.metric) }}</template>
+        </el-table-column>
+        <el-table-column prop="failure_reason" label="失败原因" min-width="200" />
+      </el-table>
+    </el-dialog>
   </div>
 </template>

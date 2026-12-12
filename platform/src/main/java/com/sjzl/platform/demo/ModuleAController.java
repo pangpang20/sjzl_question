@@ -36,6 +36,26 @@ public class ModuleAController {
         return service.qualityReports(UserContext.require(), status, sourceSys);
     }
 
+    @GetMapping("/quality-reports/{id}")
+    @RequiresPermission("a:read")
+    public Views.QualityReportView getQualityReport(@PathVariable("id") long id) {
+        return service.getQualityReport(id, UserContext.require());
+    }
+
+    @PostMapping("/quality-reports/{id}/block")
+    @RequiresPermission("a:update")
+    public Views.QualityReportView blockQualityReport(@PathVariable("id") long id,
+                                                      @RequestBody DemoRequests.QualityBlockRequest request) {
+        return service.blockQualityReport(id, request == null ? null : request.reason(), UserContext.require());
+    }
+
+    @PostMapping("/quality-reports/{id}/unblock")
+    @RequiresPermission("a:update")
+    public Views.QualityReportView unblockQualityReport(@PathVariable("id") long id,
+                                                        @RequestBody(required = false) DemoRequests.QualityBlockRequest request) {
+        return service.unblockQualityReport(id, request == null ? null : request.reason(), UserContext.require());
+    }
+
     @PostMapping("/quality-reports")
     @RequiresPermission("a:create")
     public ResponseEntity<Views.QualityReportView> createQualityReport(

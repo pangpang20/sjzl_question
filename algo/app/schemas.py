@@ -88,6 +88,8 @@ class QualityThresholdsModel(BaseModel):
     duplicate_rate_max: float = 0.0
     pk_conflict_max: int = 0
     min_rows: int = 1
+    #: 业务发生时间最大时效（天）；默认 1825 天（5 年），适配历史报关数据
+    max_staleness_days: float = 1825.0
 
 
 class StandardizeRequest(IngestRunRequest):

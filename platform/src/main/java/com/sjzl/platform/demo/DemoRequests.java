@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 /** 演示业务写请求契约（snake_case 输入）。 */
 public final class DemoRequests {
@@ -13,9 +14,18 @@ public final class DemoRequests {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record QualityDimensionRequest(String name, String label, Boolean passed, Map<String, Object> metric,
+                                          String failureReason) {
+    }
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record QualityReportRequest(String sourceSys, String batchRef, BigDecimal nullRate,
                                        BigDecimal duplicateRate, Integer totalRows, String status,
-                                       List<String> issues, String jurisdiction, Integer classification) {
+                                       List<String> issues, String jurisdiction, Integer classification,
+                                       List<QualityDimensionRequest> dimensions) {
+    }
+
+    public record QualityBlockRequest(String reason) {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

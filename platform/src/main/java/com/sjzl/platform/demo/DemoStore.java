@@ -153,17 +153,19 @@ public class DemoStore {
 
         put(qualityReports, new Models.QualityReport(501, "customs_declaration", "ingest-2026-0412",
                 new BigDecimal("0.0130"), new BigDecimal("0.0060"), 12800, "通过",
-                List.of(), "宁波", 2, now.minusDays(4)));
+                List.of(), "宁波", 2, now.minusDays(4), qualityDimensions("通过"), null, null, null));
         put(qualityReports, new Models.QualityReport(502, "tax_declaration", "ingest-2026-0415",
                 new BigDecimal("0.0720"), new BigDecimal("0.0310"), 8600, "阻断",
                 List.of("uscc 空值率 7.2% 超阈值 5%", "declared_amount 存在 12 行非数值"), "宁波", 2,
-                now.minusDays(7)));
+                now.minusDays(7), qualityDimensions("阻断"), "uscc 空值率 7.2% 超阈值，修正后重新导入",
+                "system", now.minusDays(7)));
         put(qualityReports, new Models.QualityReport(503, "customs_declaration", "ingest-2026-0402",
                 new BigDecimal("0.0080"), new BigDecimal("0.0020"), 15400, "通过",
-                List.of(), "上海", 2, now.minusDays(18)));
+                List.of(), "上海", 2, now.minusDays(18), qualityDimensions("通过"), null, null, null));
         put(qualityReports, new Models.QualityReport(504, "forex", "ingest-2026-0328",
                 new BigDecimal("0.0450"), new BigDecimal("0.0120"), 6400, "警告",
-                List.of("forex_amount 缺失 4.5%（阈值 3%）"), "深圳", 2, now.minusDays(35)));
+                List.of("forex_amount 缺失 4.5%（阈值 3%）"), "深圳", 2, now.minusDays(35),
+                qualityDimensions("警告"), null, null, null));
 
         put(classificationRules, new Models.ClassificationRule(601, "name", "企业名称", 1, "不脱敏",
                 now.minusDays(30)));
@@ -258,6 +260,33 @@ public class DemoStore {
     private static void put(Map<Long, Models.QualityReport> target, Models.QualityReport value) {
         target.put(value.id(), value);
     }
+
+    /** 演示用六维度结论：通过与阻断/警告给出可读差异，供前端展示与验收。 */
+    private static List<Models.QualityDimension> qualityDimensions(String status) {
+        boolean blocked = "阻断".equals(status);
+        boolean warning = "警告".equals(status);
+        return List.of(
+                new Models.QualityDimension("completeness", "完整性", !blocked && !warning,
+                        Map.of("null_rate", blocked ? 0.0720 : warning ? 0.0450 : 0.0130,
+                                "required_violations", blocked || warning ? 1 : 0,
+                                "null_rate_max", 0.05),
+                        blocked ? "uscc 空值率 7.2% 超阈值 5%" : warning ? "forex_amount 缺失 4.5% 超阈值 3%" : ""),
+                new Models.QualityDimension("validity", "有效性", !blocked,
+                        Map.of("format_error_rate", blocked ? 0.0120 : 0.0020, "threshold", 0.01),
+                        blocked ? "declared_amount 存在 12 行非数值" : ""),
+                new Models.QualityDimension("accuracy", "准确性", true,
+                        Map.of("value_error_rate", 0.0, "threshold", 0.01), ""),
+                new Models.QualityDimension("uniqueness", "唯一性", !blocked,
+                        Map.of("duplicate_rate", blocked ? 0.0310 : 0.0060, "threshold", 0.0),
+                        blocked ? "自然键重复率 3.10% 超阈值 0%" : ""),
+                new Models.QualityDimension("consistency", "一致性", !blocked,
+                        Map.of("pk_conflict_count", 0, "threshold", 0),
+                        ""),
+                new Models.QualityDimension("timeliness", "时效性", true,
+                        Map.of("max_age_days", 4, "max_staleness_days", 1825), ""));
+    }
+
+    
 
     private static void put(Map<Long, Models.ClassificationRule> target, Models.ClassificationRule value) {
         target.put(value.id(), value);
