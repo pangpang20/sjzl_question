@@ -110,6 +110,20 @@ sjzl_load_env() {
     fi
 }
 
+# 超时配置校验（.env 与 CLI 同一口径）：正整数且 >= 1，避免 0s 超时与非数字在算术展开时报 unbound variable。
+sjzl_validate_timeout() {
+    local label="$1"
+    local value="${2:-}"
+    case "$value" in
+        '' | *[!0-9]*) sjzl_error "$label 只接受正整数秒数，收到：${value:-<空>}"; return 1 ;;
+    esac
+    if [ "$value" -lt 1 ]; then
+        sjzl_error "$label 必须大于 0（收到：${value}）"
+        return 1
+    fi
+    return 0
+}
+
 # --------------------------------------------------------------------------- #
 # 运行目录 / PID / 日志
 # --------------------------------------------------------------------------- #
@@ -354,9 +368,13 @@ sjzl_stop_component() {
         return 0
     fi
     if ! sjzl_pid_alive "$pid"; then
+        # 残留 PID = 记录进程已消失，此时端口上的监听者无法证明属于本脚本启动的进程树；
+        # 不做端口回收，避免 PID 被复用或外部进程占用时误杀无关服务。
         sjzl_info "$name: PID ${pid} 已不存在（残留 PID 文件），清理"
         sjzl_remove_pid_file "$name"
-        sjzl_reclaim_port "$name" "$port"
+        if [ -n "$port" ] && sjzl_port_in_use "$port"; then
+            sjzl_warn "$name: 端口 ${port} 仍被占用，但残留 PID 已失效、无进程树归属证据，跳过回收（避免误杀外部进程）"
+        fi
         return 0
     fi
 
@@ -397,22 +415,28 @@ sjzl_stop_component() {
     fi
 
     sjzl_remove_pid_file "$name"
-    sjzl_reclaim_port "$name" "$port"
+    sjzl_reclaim_port "$name" "$port" "$pids"
     sjzl_info "$name: 已停止"
     return 0
 }
 
-# 端口兜底回收：停止本脚本启动（有 PID 文件归属）的组件后，若端口仍被其子进程残留监听，回收该监听进程。
-# 仅在确认组件由本脚本拉起（存在 PID 文件）时调用；无 PID 文件时不得调用，避免误杀外部监听进程。
+# 端口兜底回收：停止本脚本启动（有 PID 文件归属）的组件后，若端口仍被**其进程树内**的子进程残留监听，回收该监听进程。
+# 必须传入停止前抓取的进程树 PID 列表（$3）；端口监听 PID 不在列表内即视为外部进程，只告警并跳过。
+# 无进程树归属证据（未传 $3）时一律不回收，避免误杀外部监听进程。
 sjzl_reclaim_port() {
     local name="$1"
     local port="${2:-}"
+    local owned="${3:-}"
     local o_pid i=0
     [ -n "$port" ] || return 0
     sjzl_port_in_use "$port" || return 0
     o_pid="$(sjzl_port_pid "$port")"
     if [ -z "$o_pid" ]; then
         sjzl_warn "$name: 端口 ${port} 仍被占用，但无法解析占用进程，请人工检查"
+        return 0
+    fi
+    if [ -z "$owned" ] || ! printf '%s\n' "$owned" | grep -qx "$o_pid" 2>/dev/null; then
+        sjzl_warn "$name: 端口 ${port} 被 PID ${o_pid} 监听，但无法确认属于本次启动的进程树，跳过回收（避免误杀外部进程）"
         return 0
     fi
     sjzl_warn "$name: 端口 ${port} 仍被 PID ${o_pid} 监听（子进程残留），强制回收"
