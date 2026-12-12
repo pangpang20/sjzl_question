@@ -18,12 +18,33 @@ if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
 set "DEPLOY=%ROOT%\deploy"
 
 rem ---------------------------------------------------------------- 参数
+rem  循环解析，与 start.sh 对齐：支持任意位置 --timeout N / --timeout=N / -h / --help；
+rem  未知参数报错退出 2。
+:parse_args
+if "%~1"=="" goto :args_done
 if /I "%~1"=="-h" goto :usage
 if /I "%~1"=="--help" goto :usage
 if /I "%~1"=="--timeout" (
+    if "%~2"=="" (
+        echo [ERROR] --timeout 需要一个秒数参数
+        exit /b 2
+    )
     set "SJZL_START_TIMEOUT=%~2"
     set "SJZL_HEALTH_TIMEOUT=%~2"
+    shift
+    shift
+    goto :parse_args
 )
+set "ARG=%~1"
+if /I "!ARG:~0,10!"=="--timeout=" (
+    set "SJZL_START_TIMEOUT=!ARG:~10!"
+    set "SJZL_HEALTH_TIMEOUT=!ARG:~10!"
+    shift
+    goto :parse_args
+)
+echo [ERROR] 未知参数：%~1
+exit /b 2
+:args_done
 
 echo == sjzl_question 一键启动（非容器化，Windows） ==
 echo 仓库根：%ROOT%
@@ -217,9 +238,15 @@ for /f "tokens=1,2 delims=._-" %%A in ("%JV%") do (
 )
 rem 老版本号形如 1.8.0，取第二段为真实主版本
 if "%JM%"=="1" set "JM=%JS%"
+rem 先判定主版本号是否为纯数字：无法解析（如 "openjdk"、空串）则告警跳过，
+rem 避免 set /a 恒得 0 导致 if not defined 不可达、进而误报「版本过低」。
 set "JMNUM="
-set /a JMNUM=JM 2>nul
-if not defined JMNUM exit /b 0
+echo %JM%| findstr /r /c:"^[0-9][0-9]*$" >nul
+if errorlevel 1 (
+    echo [WARN] 无法解析 JDK 主版本号（%JV%），跳过 JDK 版本门禁
+    exit /b 0
+)
+set /a JMNUM=%JM% 2>nul
 if %JMNUM% LSS %SJZL_JAVA_MIN_MAJOR% (
     echo [ERROR] JDK 版本过低：当前 %JV%，平台层需要 JDK %SJZL_JAVA_MIN_MAJOR%+
     call :hint java
