@@ -191,6 +191,20 @@ wait "$OCCUPY_PID" 2>/dev/null
 [ "$(listener_count "$P_ALGO")" -eq 0 ] && ok "预占端口已释放" || bad "预占端口未释放"
 
 # --------------------------------------------------------------------------- #
+# 3b. --timeout 优先级：CLI 传参 > deploy/.env > 模板
+#     用 .env 写入非法超时 0 制造「若被 CLI 覆盖则应成功、反之必失败」的判定点。
+# --------------------------------------------------------------------------- #
+echo "-- 3b. --timeout 优先级"
+ENV_TIMEOUT="$WORK/.env.timeout"
+printf 'SJZL_START_TIMEOUT=0\nSJZL_HEALTH_TIMEOUT=0\n' >"$ENV_TIMEOUT"
+rc="$(run_start timeout_precedence env -u SJZL_START_TIMEOUT -u SJZL_HEALTH_TIMEOUT \
+    SJZL_ENV_FILE="$ENV_TIMEOUT" bash ./start.sh --timeout 15)"
+assert_rc "$rc" 0 "--timeout 覆盖 .env 的超时配置时启动成功"
+assert_contains "$WORK/timeout_precedence.out" "启动完成" "CLI --timeout 生效后正常完成启动"
+rc="$(run_stop stop_after_timeout bash ./stop.sh)"
+assert_rc "$rc" 0 "--timeout 用例收尾停止成功"
+
+# --------------------------------------------------------------------------- #
 # 4. 环境配置回落模板（无 deploy/.env）
 # --------------------------------------------------------------------------- #
 echo "-- 4. 环境配置回落模板"

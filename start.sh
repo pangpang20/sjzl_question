@@ -56,11 +56,14 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || sjzl_die "--timeout 需要一个秒数参数"
             SJZL_START_TIMEOUT="$2"
             SJZL_HEALTH_TIMEOUT="$2"
+            # 导出后 sjzl_load_env 的 printenv 判定才会识别到「调用方显式传参」，保证 CLI > 配置文件 > 模板
+            export SJZL_START_TIMEOUT SJZL_HEALTH_TIMEOUT
             shift 2
             ;;
         --timeout=*)
             SJZL_START_TIMEOUT="${1#*=}"
             SJZL_HEALTH_TIMEOUT="${1#*=}"
+            export SJZL_START_TIMEOUT SJZL_HEALTH_TIMEOUT
             shift
             ;;
         *)
