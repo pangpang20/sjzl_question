@@ -269,7 +269,7 @@ for /f "tokens=1,2" %%A in ("!CP_NAME!") do (
 call :port_pid %CP_PORT%
 if not defined PORT_PID exit /b 0
 call :component_running %CP_SVC% %CP_PORT%
-if errorlevel 1 (
+if not errorlevel 1 (
     echo [INFO] %CP_SVC%：端口 %CP_PORT% 由本脚本已启动的进程占用（PID %PORT_PID%），将跳过启动
     exit /b 0
 )
@@ -318,7 +318,7 @@ set "SC_PORT=%~3"
 set "SC_CMD=!SJZL_%~1_CMD!"
 
 call :component_running %SC_NAME% %SC_PORT%
-if errorlevel 1 (
+if not errorlevel 1 (
     echo [INFO] %SC_NAME%：已在运行，跳过启动
     exit /b 0
 )
