@@ -74,16 +74,6 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-case "$SJZL_START_TIMEOUT" in
-    '' | *[!0-9]*) sjzl_die "--timeout 只接受正整数秒数，收到：${SJZL_START_TIMEOUT}" ;;
-esac
-case "$SJZL_HEALTH_TIMEOUT" in
-    '' | *[!0-9]*) sjzl_die "--timeout 只接受正整数秒数，收到：${SJZL_HEALTH_TIMEOUT}" ;;
-esac
-if [ "$SJZL_START_TIMEOUT" -lt 1 ] || [ "$SJZL_HEALTH_TIMEOUT" -lt 1 ]; then
-    sjzl_die "--timeout 必须大于 0（收到：${SJZL_HEALTH_TIMEOUT}）"
-fi
-
 # --------------------------------------------------------------------------- #
 # 已启动组件跟踪（启动中途失败时反向清理，避免残留）
 # --------------------------------------------------------------------------- #
@@ -129,6 +119,12 @@ elif [ -n "$SJZL_ENV_SOURCE" ]; then
 else
     sjzl_say "环境配置：脚本内置默认值（未找到 deploy/.env 与模板）"
 fi
+
+# 超时校验统一在 .env 加载之后：CLI 传参与 .env 同口径，非法值给出可读错误而非算术展开崩溃。
+sjzl_validate_timeout "启动超时 SJZL_START_TIMEOUT" "$SJZL_START_TIMEOUT" \
+    || sjzl_die "超时配置非法，已中止（未拉起任何服务）"
+sjzl_validate_timeout "健康超时 SJZL_HEALTH_TIMEOUT" "$SJZL_HEALTH_TIMEOUT" \
+    || sjzl_die "超时配置非法，已中止（未拉起任何服务）"
 
 ALGO_PORT="$(sjzl_algo_port)"
 PLATFORM_PORT="$(sjzl_platform_port)"
