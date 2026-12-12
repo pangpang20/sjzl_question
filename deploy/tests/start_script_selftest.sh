@@ -13,6 +13,7 @@
 #   8. 健康轮询超时          端口已监听但健康接口非 2xx → 超时报错 + 清理残留
 #   9. 启动中途失败清理      后续组件启动失败 → 已拉起组件被回收
 #  10. 平台等价性静态门禁    Windows 批处理存在、含关键步骤、无 PowerShell 依赖
+#  10b. 结构化静态门禁       start.bat 启动命令路径解析（不得 algo\algo）+ 残留 PID/进程先清理再启动
 #   3b/3c. 超时配置          --timeout 优先级；.env 非法值（0/非数字）可读报错
 #
 # 纪律：所有启动动作一律「起 → 轮询 → 停」一次性验证，禁止前台常驻；
@@ -391,6 +392,32 @@ assert_contains "$ROOT/start.bat" "JDK 版本过低" "start.bat 含 JDK 版本�
 assert_contains "$ROOT/start.bat" "netstat 探测" "start.bat 含 PostgreSQL TCP 回落（netstat）"
 assert_contains "$ROOT/start.bat" 'set "HTTP_CODE="' "start.bat 健康检查前复位 HTTP_CODE（防上一轮残留）"
 assert_contains "$ROOT/stop.bat" "taskkill" "stop.bat 用 taskkill 停止进程"
+
+# --------------------------------------------------------------------------- #
+# 10b. start.bat 结构化门禁（解析脚本结构，不依赖关键字是否出现）
+#      Required：SJZL_ALGO_CMD 默认解释器必须相对 algo 目录（一次启动器已 cd /d "%SC_DIR%"），
+#                且与 :start_component 的 venv 探测路径一致 —— 否则 Windows 实机解析成
+#                <repo>\algo\algo\.venv\Scripts\python.exe，报「系统找不到指定的路径」。
+#      Optional：PID 文件存在但进程已退出 / PID 存活但端口未响应 → 先清理再启动。
+# --------------------------------------------------------------------------- #
+echo "-- 10b. start.bat 结构化门禁"
+if "$PY" -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$TESTS_DIR/check_start_bat.py" 2>"$WORK/pyparse.err"; then
+    ok "check_start_bat.py 语法解析通过"
+else
+    bad "check_start_bat.py 语法解析失败：$(head -n 2 "$WORK/pyparse.err" | tr '\n' ' ')"
+fi
+struct_fails=0
+while IFS=$'\t' read -r st_desc_kind st_desc_text st_desc_detail; do
+    case "$st_desc_kind" in
+        OK) ok "$st_desc_text" ;;
+        FAIL)
+            struct_fails=$((struct_fails + 1))
+            bad "$st_desc_text${st_desc_detail:+（$st_desc_detail）}"
+            ;;
+        *) : ;;   # 空行与汇总行（结构化门禁：FAIL=n）不计入用例
+    esac
+done < <("$PY" "$TESTS_DIR/check_start_bat.py" "$ROOT/start.bat" 2>&1)
+[ "$struct_fails" -eq 0 ] && ok "start.bat 结构化断言全部通过（启动命令路径解析 + 残留进程分支）"
 
 echo ""
 echo "== 自检结果：PASS=${PASS} FAIL=${FAIL} =="
