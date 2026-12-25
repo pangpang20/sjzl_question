@@ -39,6 +39,13 @@ describe('路由守卫', () => {
     expect(guardTo({ path: '/login', meta: { public: true } }, null)).toBe(true)
   })
 
+  it('/report 需要 report:read 权限', () => {
+    expect(guardTo({ path: '/report', meta: { permission: 'report:read' } }, session(['report:read']))).toBe(true)
+    expect(guardTo({ path: '/report', meta: { permission: 'report:read' } }, session(['d:read']))).toEqual({ path: '/403' })
+    expect(guardTo({ path: '/report' }, session(['report:read']))).toBe(true)
+    expect(guardTo({ path: '/report' }, session(['d:read']))).toEqual({ path: '/403' })
+  })
+
   it('无 meta 的路由按路径权限表判定', () => {
     expect(guardTo({ path: '/d/suspects' }, session(['d:read']))).toBe(true)
     expect(guardTo({ path: '/d/suspects' }, session(['a:read']))).toEqual({ path: '/403' })
