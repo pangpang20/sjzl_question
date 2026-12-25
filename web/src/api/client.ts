@@ -22,6 +22,9 @@ import type {
   ProfilePayload,
   QualityReport,
   ReleaseTask,
+  ReportDetail,
+  ReportQueryParams,
+  ReportSummary,
   ReviewFeedback,
   SampleModuleDetail,
   SampleModuleSummary,
@@ -95,6 +98,26 @@ export function createApi(baseUrl = '', fetcher: FetchLike = fetch, tokenProvide
     }
     if (response.status === 204) return undefined as T
     return (await response.json()) as T
+  }
+
+  async function download(path: string, filter: ReportQueryParams): Promise<Blob> {
+    const headers: Record<string, string> = {}
+    const token = tokenProvider()
+    if (token) headers.Authorization = `Bearer ${token}`
+    const response = await fetcher(`${baseUrl}${path}?${query({ ...filter })}`, { headers })
+    if (!response.ok) {
+      let message = `导出失败(${response.status})`
+      let code = ''
+      try {
+        const payload = (await response.json()) as { message?: string; error?: string }
+        if (payload?.message) message = payload.message
+        if (payload?.error) code = payload.error
+      } catch {
+        /* 响应不是 JSON 时保留默认提示 */
+      }
+      throw new ApiError(response.status, message, code)
+    }
+    return response.blob()
   }
 
   const post = <T>(path: string, body?: unknown) =>
@@ -196,6 +219,13 @@ export function createApi(baseUrl = '', fetcher: FetchLike = fetch, tokenProvide
     getSampleModule: (module: string) => request<SampleModuleDetail>(`/api/v1/samples/${module}`),
     runSampleStep: (module: string, step: string, chainId?: string) =>
       post<SampleStepRun>(`/api/v1/samples/${module}/steps/${step}/run?${query({ chain_id: chainId })}`),
+
+    // 数据报表
+    reportSummary: (filter: ReportQueryParams = {}) =>
+      request<ReportSummary>(`/api/v1/reports/summary?${query({ ...filter })}`),
+    reportDetail: (filter: ReportQueryParams = {}) =>
+      request<ReportDetail>(`/api/v1/reports/detail?${query({ ...filter })}`),
+    reportExport: (filter: ReportQueryParams = {}) => download('/api/v1/reports/export', filter),
 
     // 审计
     listAudit: (params: { op?: string; operator?: string; from?: string; to?: string; limit?: number } = {}) =>

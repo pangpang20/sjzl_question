@@ -398,3 +398,83 @@ export const FIELD_LEVELS: Record<string, number> = {
   legal_rep: 3,
   phone: 4
 }
+
+/** ------------------------------ 数据报表（Issue #15） ------------------------------ */
+
+export interface ReportRange {
+  preset: string
+  start: string
+  end: string
+}
+
+export interface ReportMetrics {
+  record_count: number
+  completed_count: number
+  in_progress_count: number
+  abnormal_count: number
+  completion_rate: number
+  period_over_period: number | null
+}
+
+export interface ReportTrendPoint {
+  bucket: string
+  record_count: number
+  completed_count: number
+  abnormal_count: number
+}
+
+export interface ReportSummary {
+  generated_at: string
+  range: ReportRange
+  metrics: ReportMetrics
+  trend: ReportTrendPoint[]
+}
+
+export interface ReportRow {
+  module: string
+  status: string
+  owner: string
+  record_count: number
+  completed_count: number
+  in_progress_count: number
+  abnormal_count: number
+  completion_rate: number
+  period_over_period: number | null
+  updated_at: string
+}
+
+export interface ReportDetail {
+  total: number
+  page: number
+  page_size: number
+  rows: ReportRow[]
+}
+
+export interface ReportQueryParams {
+  preset?: string
+  start?: string
+  end?: string
+  module?: string
+  status?: string
+  owner?: string
+  page?: number
+  page_size?: number
+  sort_by?: string
+  sort_dir?: 'asc' | 'desc'
+}
+
+/** 报表业务模块中文标签（与后端 ReportQuery.MODULE_LABELS 一致）。 */
+export const REPORT_MODULE_LABELS: Record<string, string> = {
+  quality_report: '质量报告',
+  suspect: '嫌疑清单',
+  price_anomaly: '价格异常',
+  three_flow: '三流合一',
+  release: '最小化发布'
+}
+
+/** 报表状态归类标签（与后端状态归类映射一致）。 */
+export const REPORT_STATUS_CLASSES: { value: string; label: string }[] = [
+  { value: 'completed', label: '完成' },
+  { value: 'in_progress', label: '处理中' },
+  { value: 'abnormal', label: '异常' }
+]
