@@ -34,7 +34,8 @@ export const MENU_PERMISSIONS: Record<string, string> = {
   '/e': 'e:read',
   '/e/profile': 'e:read',
   '/e/audit': 'audit:read',
-  '/e/releases': 'release:read'
+  '/e/releases': 'release:read',
+  '/report': 'report:read'
 }
 
 function restore(): Session | null {

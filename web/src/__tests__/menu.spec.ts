@@ -23,7 +23,8 @@ const fullMenu: MenuNode[] = [
     children: [
       { key: 'e-audit', label: '审计日志', path: '/e/audit', icon: 'Tickets', children: [] }
     ]
-  }
+  },
+  { key: 'report', label: '数据报表', path: '/report', icon: 'DataAnalysis', children: [] }
 ]
 
 describe('菜单按权限过滤', () => {
@@ -46,6 +47,14 @@ describe('菜单按权限过滤', () => {
     expect(keys).toContain('e')
     expect(menus.find((menu) => menu.key === 'e')!.children.map((child) => child.key)).toContain('e-audit')
     expect(keys).not.toContain('b')
+  })
+
+  it('持有 report:read 时展示数据报表菜单', () => {
+    const menus = buildMenu(fullMenu, ['d:read', 'report:read'])
+    const report = menus.find((menu) => menu.key === 'report')
+    expect(report?.label).toBe('数据报表')
+    expect(report?.path).toBe('/report')
+    expect(buildMenu(fullMenu, ['d:read']).map((menu) => menu.key)).not.toContain('report')
   })
 
   it('空权限只保留公开工作台项', () => {

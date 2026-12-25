@@ -15,20 +15,21 @@ public final class PermissionCatalog {
 
     private static final Map<Role, Set<String>> MATRIX = Map.of(
             Role.CUSTOMS_TAX, Set.of("a:read", "a:run", "d:read", "d:create", "d:update", "d:delete",
-                    "d:review", "d:run", "e:read", "suspect:export"),
+                    "d:review", "d:run", "e:read", "suspect:export", "report:read"),
             Role.ANALYST, Set.of("a:read", "b:read", "b:update", "b:run", "c:read", "c:update", "c:run",
-                    "d:read", "e:read"),
+                    "d:read", "e:read", "report:read"),
             Role.ALGO_ENGINEER, Set.of("a:read", "b:read", "b:update", "b:run", "c:read", "c:update",
-                    "c:run", "d:read", "e:read"),
+                    "c:run", "d:read", "e:read", "report:read"),
             Role.DATA_ADMIN, Set.of("a:read", "a:run", "a:create", "a:update", "a:delete", "d:read",
-                    "e:read", "audit:read", "release:read", "release:update"),
+                    "e:read", "audit:read", "release:read", "release:update", "report:read"),
             Role.SECURITY_OFFICER, Set.of("a:read", "d:read", "e:read", "audit:read", "audit:export",
-                    "release:read", "release:approve", "suspect:export"),
+                    "release:read", "release:approve", "suspect:export", "report:read"),
             Role.SYS_ADMIN, Set.of("a:read", "b:read", "c:read", "d:read", "e:read", "audit:read",
-                    "release:read", "admin:read", "admin:update"));
+                    "release:read", "admin:read", "admin:update", "report:read"));
 
     private static final List<MenuNode> MENU_TREE = List.of(
             MenuNode.item("dashboard", "工作台概览", "/", "Odometer"),
+            MenuNode.item("report", "数据报表", "/report", "DataAnalysis"),
             MenuNode.group("a", "数据接入与治理", "/a", "Upload", List.of(
                     MenuNode.item("a-ingest", "导入任务", "/a/ingest", "Document"),
                     MenuNode.item("a-mapping", "字段映射", "/a/mappings", "Connection"),
@@ -60,7 +61,8 @@ public final class PermissionCatalog {
             Map.entry("/d", "d:read"), Map.entry("/d/price", "d:read"), Map.entry("/d/three-flow", "d:read"),
             Map.entry("/d/suspects", "d:read"), Map.entry("/d/detect", "d:run"),
             Map.entry("/e", "e:read"), Map.entry("/e/profile", "e:read"), Map.entry("/e/audit", "audit:read"),
-            Map.entry("/e/releases", "release:read"));
+            Map.entry("/e/releases", "release:read"),
+            Map.entry("/report", "report:read"));
 
     private PermissionCatalog() {
     }

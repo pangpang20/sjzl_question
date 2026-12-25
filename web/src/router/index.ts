@@ -14,6 +14,8 @@ const routes: RouteRecordRaw[] = [
     component: AppLayout,
     children: [
       { path: '', name: 'dashboard', component: () => import('@/views/DashboardView.vue') },
+      // 数据报表
+      { path: 'report', name: 'report', component: () => import('@/views/ReportView.vue'), meta: { permission: 'report:read' } },
       // 模块 A
       { path: 'a/ingest', name: 'a-ingest', component: () => import('@/views/a/IngestView.vue'), meta: { permission: 'a:read' } },
       { path: 'a/mappings', name: 'a-mappings', component: () => import('@/views/a/MappingView.vue'), meta: { permission: 'a:read' } },
