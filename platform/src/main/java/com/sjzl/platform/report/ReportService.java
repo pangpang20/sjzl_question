@@ -103,8 +103,9 @@ public class ReportService {
         List<ReportViews.RowView> grouped = groupRows(current, previousCounts);
         grouped.sort(comparator(query));
         int total = grouped.size();
-        int from = Math.min((query.page() - 1) * query.pageSize(), total);
-        int to = Math.min(from + query.pageSize(), total);
+        long offset = (long) (query.page() - 1) * query.pageSize();
+        int from = (int) Math.min(offset, total);
+        int to = (int) Math.min(offset + query.pageSize(), total);
         log.info("报表明细 用户={} 窗口={}~{} 命中={} 分组={} 页={}/{}", principal == null ? "-" : principal.username(),
                 query.start(), query.end(), current.size(), total, query.page(), query.pageSize());
         return new ReportViews.DetailView(total, query.page(), query.pageSize(), List.copyOf(grouped.subList(from, to)));

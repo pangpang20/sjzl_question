@@ -327,6 +327,21 @@ class ReportServiceTest {
                 .isEqualTo(ReportQuery.DEFAULT_PAGE_SIZE);
     }
 
+    @Test
+    void hugePageReturnsEmptyRowsWithoutIntegerOverflow() {
+        DemoStore store = emptyStore();
+        store.suspects.put(1L, suspect(1, "待核查", null, "宁波", 2, at(1)));
+
+        ReportService service = new ReportService(store);
+        ReportQuery hugePage = ReportQuery.of("last30d", null, null, null, null, null,
+                String.valueOf(Integer.MAX_VALUE), "200", "record_count", "desc");
+        ReportViews.DetailView detail = service.detail(ADMIN, hugePage);
+
+        assertThat(detail.total()).isEqualTo(1);
+        assertThat(detail.page()).isEqualTo(Integer.MAX_VALUE);
+        assertThat(detail.rows()).isEmpty();
+    }
+
     // ------------------------------------------------------------ 8. 筛选
 
     @Test
