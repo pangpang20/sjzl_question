@@ -21,7 +21,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.method.HandlerMethod;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -119,6 +121,40 @@ class ReportControllerTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.page_size").value(200));
+    }
+
+    @Test
+    void hugePageReturnsEmptyRowsWith200InsteadOf500() throws Exception {
+        String token = login("dataadmin01");
+        mockMvc.perform(get("/api/v1/reports/detail")
+                        .param("preset", "last30d")
+                        .param("page", String.valueOf(Integer.MAX_VALUE))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(Integer.MAX_VALUE))
+                .andExpect(jsonPath("$.rows").isArray())
+                .andExpect(jsonPath("$.rows").isEmpty());
+    }
+
+    @Test
+    void nullPeriodOverPeriodIsSerializedAsNullNotOmitted() throws Exception {
+        String token = login("dataadmin01");
+        MvcResult result = mockMvc.perform(get("/api/v1/reports/summary")
+                        .param("start", "2099-01-01")
+                        .param("end", "2099-01-01")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode metrics = objectMapper.readTree(
+                new String(result.getResponse().getContentAsByteArray(), StandardCharsets.UTF_8)).get("metrics");
+        assertThat(metrics.has("period_over_period")).isTrue();
+        assertThat(metrics.get("period_over_period").isNull()).isTrue();
+
+        ReportViews.RowView row = new ReportViews.RowView("suspect", "待核查", "未指定", 1, 0, 1, 0,
+                new BigDecimal("0.0"), null, LocalDateTime.now());
+        JsonNode rowJson = objectMapper.readTree(objectMapper.writeValueAsString(row));
+        assertThat(rowJson.has("period_over_period")).isTrue();
+        assertThat(rowJson.get("period_over_period").isNull()).isTrue();
     }
 
     @Test

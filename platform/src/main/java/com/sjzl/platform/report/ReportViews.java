@@ -1,5 +1,6 @@
 package com.sjzl.platform.report;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 
@@ -20,7 +21,8 @@ public final class ReportViews {
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record MetricsView(long recordCount, long completedCount, long inProgressCount, long abnormalCount,
-                              BigDecimal completionRate, BigDecimal periodOverPeriod) {
+                              BigDecimal completionRate,
+                              @JsonInclude(JsonInclude.Include.ALWAYS) BigDecimal periodOverPeriod) {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -35,7 +37,8 @@ public final class ReportViews {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record RowView(String module, String status, String owner, long recordCount, long completedCount,
                           long inProgressCount, long abnormalCount, BigDecimal completionRate,
-                          BigDecimal periodOverPeriod, LocalDateTime updatedAt) {
+                          @JsonInclude(JsonInclude.Include.ALWAYS) BigDecimal periodOverPeriod,
+                          LocalDateTime updatedAt) {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
